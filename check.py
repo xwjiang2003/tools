@@ -19,6 +19,7 @@
   python3 check.py docs       # 检查 docs/
 """
 
+import html
 import re
 import subprocess
 import sys
@@ -326,6 +327,48 @@ def main():
         errors.append('CJK 语种页中文源短语泄漏: ' + '；'.join(parts))
     else:
         print(f'  ✅ CJK 语种页（{",".join(cjk_langs)}）无中文源短语泄漏')
+
+    print()
+    # 6) SEO 元数据长度（title / meta description）
+    #    起因：ahrefs 2026-11-28 审计报 651 个描述过长、562 个标题过长，
+    #    全部来自博客文章与 Go 课程页的长句标题/摘要。build.py 的 apply_common
+    #    已统一按显示宽度收敛（src/seoclamp.py），这里做兜底断言：
+    #    任何页面再出现超长元数据，构建校验阶段就报错，而不是等下一个月审计。
+    try:
+        from seoclamp import disp_width, TITLE_MAX, DESC_MAX
+    except Exception:                                        # noqa: BLE001
+        disp_width, TITLE_MAX, DESC_MAX = None, 60, 155
+    if disp_width:
+        _TITLE_RE = re.compile(r'<title>(.*?)</title>', re.S)
+        _DESC_RE = re.compile(
+            r'<meta[^>]*name=["\']description["\'][^>]*content=["\'](.*?)["\']', re.S)
+        bad_title, bad_desc = [], []
+        widest_t = widest_d = 0
+        for f in pages:
+            s = f.read_text('utf-8')
+            m = _TITLE_RE.search(s)
+            if m:
+                # 构建产物里 `&`/`"` 已转义成 &amp; / &quot;，按显示宽度度量必须
+                # 先反转义，否则一个 &amp; 会被当成 5 个字符，误报超长。
+                w = disp_width(html.unescape(m.group(1)).strip())
+                widest_t = max(widest_t, w)
+                if w > TITLE_MAX:
+                    bad_title.append((w, f.relative_to(target)))
+            m = _DESC_RE.search(s)
+            if m:
+                w = disp_width(html.unescape(m.group(1)).strip())
+                widest_d = max(widest_d, w)
+                if w > DESC_MAX:
+                    bad_desc.append((w, f.relative_to(target)))
+        ok_len = not bad_title and not bad_desc
+        print(f'  {"✅" if ok_len else "❌"} SEO 元数据长度：标题最宽 {widest_t}/{TITLE_MAX}，'
+              f'描述最宽 {widest_d}/{DESC_MAX}（{len(pages)} 个页面）')
+        if bad_title:
+            shown = '、'.join(f'{p}({w})' for w, p in sorted(bad_title, reverse=True)[:3])
+            errors.append(f'{len(bad_title)} 个 title 超 {TITLE_MAX} 显示单位: {shown}')
+        if bad_desc:
+            shown = '、'.join(f'{p}({w})' for w, p in sorted(bad_desc, reverse=True)[:3])
+            errors.append(f'{len(bad_desc)} 个 description 超 {DESC_MAX} 显示单位: {shown}')
 
     print()
     if errors:

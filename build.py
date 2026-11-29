@@ -63,6 +63,7 @@ from course import (COURSE_INDEX, COURSE_LANGS, COURSE_TEXT, MODULES, PUBLISHED,
 from site_config import INDEXNOW_KEY, CUSTOM_DOMAIN       # noqa: E402
 from home_text import HOME_TEXT                            # noqa: E402
 from tool_labels import labels_for                         # noqa: E402
+from seoclamp import clamp_title, clamp_description        # noqa: E402
 
 SRC = ROOT / 'src'
 DIST = ROOT / 'dist'
@@ -1059,6 +1060,17 @@ EVERGREEN_NAV_LABELS = {
 }
 
 
+# 游戏站（独立子域）的页脚入口文案。
+# 背景：game.devtools.help 于 2026-10-23 上线，但主站从未链过它，日志里百度/谷歌
+# 抓取数长期为 0——新子域没有入口链接，搜索引擎就找不到发现路径。页脚是全站
+# 1019 个页面都有的位置，在这里给一个直达链接是最省事也最有效的外链起点。
+GAME_SITE_URL = 'https://game.devtools.help/'
+GAME_LINK_LABEL = {
+    'zh': '小游戏', 'en': 'Games', 'ja': 'ゲーム', 'ko': '게임', 'es': 'Juegos',
+    'pt-BR': 'Jogos', 'fr': 'Jeux', 'de': 'Spiele', 'ru': 'Игры', 'id': 'Game',
+}
+
+
 def footer_links_html(base, labels, lang):
     home = base or './'
     parts = [f'<a href="{home}">{esc(labels["_home"])}</a>']
@@ -1072,6 +1084,9 @@ def footer_links_html(base, labels, lang):
         parts.append(f'<a href="{base}{t["path"]}">{esc(labels[t["slug"]])}</a>')
     # 博客不是工具、不进 TOOLS，但需要一个站点级入口（正文交叉链接之外的保底）。
     parts.append(f'<a href="{base}{BLOG_INDEX}">{esc(labels["_blog"])}</a>')
+    # 子域游戏站：跨域绝对地址，不上 nofollow——同属我方资产，权重应当传过去。
+    parts.append(f'<a href="{GAME_SITE_URL}" rel="noopener">'
+                 f'{esc(GAME_LINK_LABEL[lang])}</a>')
     return ''.join(parts)
 
 
@@ -1570,6 +1585,11 @@ def content_for(tool, lang):
 
 def apply_common(page, lang, slug, path, title, description, keywords, body, seo, ld, base, home,
                  wc_zones=True, mono=False, langs=None):
+    # 标题/描述统一按搜索结果可展示宽度收敛（见 src/seoclamp.py）：
+    # ahrefs 2026-11-28 审计报 651 个描述过长、562 个标题过长，集中在博客与课程页。
+    # 这里是全站 <title> / meta description 的唯一出口，放这一处即可覆盖所有页面。
+    title = clamp_title(title)
+    description = clamp_description(description)
     page = page.replace('{{PAGE}}', slug)
     page = page.replace('{{LANG}}', HTML_LANG[lang])
     page = page.replace('{{TITLE}}', esc(title))
