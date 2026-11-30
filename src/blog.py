@@ -50,6 +50,285 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "rsa-2048-ai-break-cirg-2026",
+    "category": "security",
+    "date": "2026-11-30",
+    "updated": "2026-11-30",
+    "tags": ["RSA-2048", "AI 密码分析", "CIRG", "后量子迁移"],
+    "title": "「AI 攻破 RSA-2048」反转：一份还没发布的声明，和开发者该做的密码清点 | DevTools 博客",
+    "description": "2026-11-30「前沿实验室攻破 RSA-2048」传闻反转：Anthropic 工程师只转发了一个独立审查组链接。本文拆开已证实、有具体指向和纯传闻三层信息，讲清 VP≠VNP 与 RSA 的关系，并给出可运行的密码清点与 GNFS 量级估算脚本。",
+    "keywords": "RSA-2048 破解, AI 破解 RSA, Claude 破解 RSA, 密码学事件审查组, CIRG, Cryptography Incident Review Group, 前沿实验室攻破 RSA, 如何自查 RSA 密钥, 如何修复弱密钥, 密钥轮换清单, 密码清点脚本, crypto agility 实操, 后量子迁移教程, X25519MLKEM768, 后量子 TLS 怎么开, 如何检测弱加密, TLS 1.3 检查, GNFS 复杂度, RSA-896 分解, Scott Aaronson 密码分析, VP VNP 区别, P 不等于 NP 密码学, RSA 2048 安全性 2026, AI 数学能力 密码学影响, 量子安全自查, post-quantum encryption adoption, how to audit RSA keys, how to migrate to post-quantum TLS, cryptographic inventory step-by-step, factor RSA-2048 cost estimate",
+    "h1": "「AI 攻破 RSA-2048」反转：一份还没发布的声明，和开发者该做的密码清点",
+    "summary": "一条四个字的转发让 500 万人以为 RSA-2048 被攻破，随后被发帖人自己澄清。传闻之外，值得开发者动手的是密码清单、算法敏捷性和后量子握手 adoption 这三件事。",
+    "body": """<p>2026-11-30 下午，Anthropic 工程师 Steve Weis 发了一条推，正文只有四个字的链接说明：密码学事件审查组。他的博士导师是 RSA 三位发明人之一的 Ron Rivest，链接指向的 CIRG 网站上挂着一块空白的「即将发布的声明」。浏览量很快过了 500 万，「Claude 攻破 RSA-2048」几乎成了默认答案。</p>
+
+<p>几小时后他自己补了一句：只是分享一个由密码学家志愿组建的小组，跟 Anthropic 没有关系，别当成公司公告。量子位 2026-11-30 的报道把这次乌龙写得很直白——「A 社又耍了把猴」。同一个下午，The Decoder 也报道了 CIRG 与 21 位成员，并特别附上了这条更正。</p>
+
+<p>这件事的信息量不在「破没破」，而在三层被混成一层的东西：什么已经证实，什么有具体指向但没证据，什么纯粹是社群脑补。把它们拆开，才知道今天该改什么、不该改什么。</p>
+
+<h2>三层信息，别混着看</h2>
+
+<p><strong>已证实的</strong>只有机构本身。CIRG 官网给出的定义是「一群密码学家，审阅并帮助应对密码分析进展」，职责是「如何披露一次破解、如何与受影响方沟通、如何规划密码韧性」。成员名单 21 人，包括 Stanford 的 Dan Boneh、MIT 的 Yael Tauman Kalai 与 Vinod Vaikuntanathan、Johns Hopkins 的 Matthew Green、IBM Research 的 Vadim Lyubashevsky。声明页 <code>cirg.org/statements/1/</code> 到本文写作时仍只有一行：This statement has not been published yet.</p>
+
+<p><strong>有具体指向但没有细节的</strong>，是 Scott Aaronson 在 2026-11-27 博客《Every call》里的说法。他用一个讽刺性的虚构来电写明：自己有具体信息，前沿实验室即将公布一项「重要的理论密码分析成果」，但它<em>不会让当前部署的任何密码系统陷入迫近的危险</em>。他同时说，关于更夸张的传闻「没有具体、可操作的信息」，只是考虑到过去多次数学突破传闻成真，不能装作没听见。MIT 教授、CIRG 成员 Vinod Vaikuntanathan 对传闻的评价更直接：有的被夸大，有的干脆就是错的。</p>
+
+<p><strong>纯传闻的</strong>，是「RSA-2048 已被实用破解」。截至 2026-11-30，没有任何公开证据、公告或可复现产物支撑它。起点是开发者 Franz Bruckhoff 周末转述圈内说法并列出换 SSH 密钥、调证书和通信方案的避险清单；马斯克随后补了一句「我也听几个人这么说过」。这两句话都不是证据。</p>
+
+<p>至于「为什么大家都怀疑 Anthropic」——线索确实存在。据量子位梳理，两个多月前 Steve Weis 用 Claude 帮忙把开源软件移植到 GPU，借机房两千多块闲置显卡跑了 10 天，成功分解 RSA-896；2026 年 7 月 Anthropic 发过两项密码学研究，一项是 Claude 花约 60 小时找到后量子签名候选方案 HAWK 的数学弱点，另一项改进了对 7 轮 AES-128 的攻击；两周前 MIT CSAIL 的闭门密码学会议议程里还排了「理解 Anthropic 的研究结果」。这些说明 Anthropic 在认真做密码分析，不说明 RSA-2048 已经倒了。</p>
+
+<h2>VP≠VNP 跟你的 RSA 密钥没有直接关系</h2>
+
+<p>Aaronson 在同一篇博客里顺手拆了另一个误读：有人把 VP≠VNP 听成了 VPN。VNP 是 Valiant 定义的 NP 的代数版本，VP 是 P 的代数版本。这一周刚被证明的是 VP 不等于 VNP，方向上是通往 P≠NP 的一步。</p>
+
+<p>有意思的地方在于方向：P≠NP 是「基于难题的密码学是安全的」的<em>必要条件</em>，不是充分条件。Aaronson 提到 Impagliazzo 1995 年提出的五个可能世界——我们恰好活在 Cryptomania 才算有单向函数和安全加密的基础。也就是说，即使 AI 帮人类证明了 P≠NP，那反而是第一次有可能证明现代密码学安全，而不是破解它。把「AI 证明了复杂度分离」写成「AI 破解了 RSA」，方向刚好搞反。</p>
+
+<p>这条区分在工程上很实用：复杂度理论里的突破，和「能在合理成本内分解一个具体的 2048 位模数」之间，隔着算法、常数、硬件和实现四道关。Aaronson 所谓「理论突破但不造成迫近危险」，说的就是这件事。</p>
+
+<h2>896 位到 2048 位，不是 2.3 倍</h2>
+
+<p>RSA-896 被分解是真的，RSA-2048 没被分解也是真的。两者之间的差距用线性直觉衡量会严重失准。数域筛法（GNFS）的启发式复杂度写成 L<sub>n</sub>[1/3, c] = exp(c · (ln n)^(1/3) · (ln ln n)^(2/3))，c 取经验常数 (64/9)^(1/3) ≈ 1.923。把位数代进去，下面这段标准库脚本给出数量级：</p>
+
+<pre><code>import math
+
+C = (64.0 / 9.0) ** (1.0 / 3.0)
+
+
+def log10_work(bits):
+    n = bits * math.log(10.0)
+    return C * (n ** (1.0 / 3.0)) * (math.log(n) ** (2.0 / 3.0)) / math.log(10.0)
+
+
+base = log10_work(896)
+print("GNFS constant c =", round(C, 6))
+for bits in (896, 1024, 2048, 3072):
+    work = log10_work(bits)
+    print(bits, "log10_work", format(work, ".2f"), "vs_896", format(10 ** (work - base), ".2e"))
+gap = log10_work(2048) - log10_work(896)
+print("2048 minus 896 (decimal digits):", round(gap, 2))</code></pre>
+
+<pre><code>GNFS constant c = 1.922999
+896 log10_work 41.21 vs_896 1.00e+00
+1024 log10_work 43.59 vs_896 2.38e+02
+2048 log10_work 58.14 vs_896 8.47e+16
+3072 log10_work 68.66 vs_896 2.83e+27
+2048 minus 896 (decimal digits): 16.93</code></pre>
+
+<p>这是渐近式的量级示意，不是实测工时——它不含 o(1) 项、内存带宽、并行效率，也不能拿来推算某次具体分解花了多少 GPU 小时。但它足以说明：把 896 位的经验外推到 2048 位，工作量大约多 17 个十进制数量级。AI 把某个环节的常数改善一半，和把 17 个数量级抹掉，完全是两件事。</p>
+
+<h2>今天该动的三件事</h2>
+
+<p>第一件是清点，不是轮换。先把配置和代码里还在用 1024 位 RSA、MD5、TLS 1.0/1.1 的地方找出来。下面这个脚本只依赖标准库，对一个目录做文本扫描；我拿四份示例配置实跑过，顺手踩到一个坑：<code>TLSv1.3</code> 包含子串 <code>tlsv1</code>，不先排除就会把所有现代配置误报成遗留协议。</p>
+
+<pre><code>import os
+import sys
+
+WEAK_HASH = ("md5", "sha1", "sha-1", "rc4")
+OLD_TLS = ("tlsv1", "tlsv1.1", "tls1.0", "sslv3")
+KEY_SIZES = ("512", "1024", "2048", "3072", "4096")
+
+root = sys.argv[1]
+rows = []
+for base, dirs, files in os.walk(root):
+    dirs.sort()
+    for name in sorted(files):
+        path = os.path.join(base, name)
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            continue
+        for num, line in enumerate(lines, 1):
+            low = line.lower()
+            if "rsa" in low or "key_bits" in low or "keysize" in low:
+                for size in KEY_SIZES:
+                    if size in low:
+                        if size in ("512", "1024"):
+                            rows.append((name, "RSA " + size + " too small", num))
+                        break
+            for token in WEAK_HASH:
+                if token in low and not line.lstrip().startswith("#"):
+                    rows.append((name, "weak hash " + token, num))
+                    break
+            if "tlsv1.3" not in low:
+                for token in OLD_TLS:
+                    if token in low:
+                        rows.append((name, "legacy TLS " + token, num))
+                        break
+
+print("file                 issue                        line")
+for name, issue, line in rows:
+    print(name.ljust(20) + issue.ljust(28) + str(line))
+high = sum(1 for row in rows if "too small" in row[1] or "weak hash" in row[1])
+print("findings:", len(rows), " high:", high)
+print("verdict:", "REVIEW NOW" if high else "CLEAN")</code></pre>
+
+<pre><code>file                 issue                        line
+app.conf            RSA 1024 too small          2
+legacy.py           weak hash md5               5
+nginx.conf          legacy TLS tlsv1            3
+findings: 3  high: 2
+verdict: REVIEW NOW</code></pre>
+
+<p>第二件是算法敏捷性（crypto agility）。别把「换算法」写死在业务代码里：密钥长度、签名算法、TLS 套件应该来自配置或能力协商，证书轮换要有可自动执行的路径。这次事件里最容易被忽略的事实是——就算真有突破，CIRG 存在的意义也说明披露会有流程，不会是推特上一条「快换密钥」。没有清点表和自动轮换路径的人，到那天只能手动救火。</p>
+
+<p>第三件是后量子握手的实际状态。Cloudflare Radar 的全球观测显示，约 72.7% 的 HTTPS 请求已经用了后量子密钥交换，主体是 X25519MLKEM768 这种经典 X25519 与 ML-KEM 的混合方案；Chrome 131+、Edge 131+、Firefox 132+ 支持。这个数字说明网络侧迁移已经在跑，而不是未来话题。同时它只是 Cloudflare 网络上的流量占比，不能当成全网覆盖率——你的源站是否支持是另一回事，Radar 的 origin readiness 要单独测。</p>
+
+<p>不要做的三件事同样明确：不要因为传闻批量轮换密钥（那会制造真实的运维事故）；不要为了「更安全」去关 TLS 1.3 或启用自称「抗量子」的私有套件；不要把 CIRG 的空白声明页当成已发布结论。</p>
+
+<p>传闻会过去，密码清单会留下。等 CIRG 那份声明真正落地时，有清单的人只是改配置，没清单的人才是新闻主角。</p>""",
+    "related": [
+        ("Nginx HTTP/2 漏洞如何自查与修复", "nginx-http2-rce-2026/"),
+        ("AI 编码工具的 API 数据训练开关如何自查", "ai-coding-tools-data-training-privacy-2026/"),
+        ("供应链投毒如何修复：哈希锁定依赖", "php2shell-black-october-2026/"),
+    ],
+},
+{
+    "slug": "dpace-speculative-decoding-2026",
+    "category": "ai",
+    "date": "2026-11-30",
+    "updated": "2026-11-30",
+    "tags": ["D-PACE", "推测解码", "DFlash", "LLM 推理优化"],
+    "title": "推测解码只换一个 loss：D-PACE 把 8%~9.7% 从哪抠出来 | DevTools 博客",
+    "description": "哈佛与 MIT 的 D-PACE 入选 NeurIPS 2026 Spotlight：不改 drafter 结构、不动推理代码，每步训练只多 2.3%，实测加速比提升 8.0%~9.7%。本文拆开加权交叉熵的两个因子、非对称平滑为何不能省，以及 DMTP/PaPaSpec/D-PAL 接下来在抢哪一段延迟。",
+    "keywords": "D-PACE, 推测解码, 投机解码, speculative decoding, 动态位置感知交叉熵, DFlash, drafter 训练, 并行草稿, MTP, DMTP, PaPaSpec, 并行推测解码, 接受长度, acceptance length, how to train speculative decoder, speculative decoding tutorial, reduce LLM latency step by step, vLLM speculators, SGLang SpecForge, 首 token 接受率, 加权交叉熵, 训练 loss 权重, NeurIPS 2026 Spotlight, Qwen3.6 推测解码, Llama-3.1-8B 加速, 如何提升推测解码加速比, 推测解码加速比如何计算, block diffusion drafter, rejection sampling 接受率, draft latency hiding, speculative decoding how to fix low acceptance rate",
+    "h1": "推测解码只换一个 loss：D-PACE 把 8%~9.7% 从哪抠出来",
+    "summary": "训练一步从 173 毫秒变成 177 毫秒，换来的实测加速比提升是 8.0%~9.7%。收益来自把训练信号按「这个位置还能贡献多少接受长度」重新分配，而不是换模型或改推理。",
+    "body": """<p>先看这组反差数字：单张 H200 上，每步训练耗时从 173 毫秒变成 177 毫秒，多 2.3%；Qwen3-4B 上六个 benchmark 的平均实测加速比提升 8.0%~9.7%。改动只有一处——换掉 drafter 的训练 loss。</p>
+
+<p>这是哈佛大学与 MIT 的合作工作 D-PACE（Dynamic Position-Aware Cross-Entropy，arXiv:2605.18810），入选 NeurIPS 2026 Spotlight，共同一作 Tianyu Wu 与 Yu Yao，Ju Li 与 Yilun Du 共同指导。机器之心 2026-11-30 的报道给了完整数字，也说明它已经进了生产：Meta 端侧基模 Muse Glimmer 30B 技术报告（arXiv:2610.24628）第 7.2 节写明 DFlash drafter 用 D-PACE 训练，NVIDIA Model Optimizer 和 DFlash 2 把它设为默认，vLLM Speculators、SGLang SpecForge 已支持。</p>
+
+<p>同日 arXiv 上还有两篇接力的论文：DMTP（2611.37561，11-27 提交）和 PaPaSpec（2611.37439，同日提交）。三篇合起来，正好把推测解码剩下的一段延迟拆完了。</p>
+
+<h2>一次拒绝，后面全废</h2>
+
+<p>推测解码的分工是：小 drafter 一次提出一个 token block，大目标模型一次 forward 并行验证，输出分布无损。速度由两件事决定——drafter 跑得多快，以及它猜中的前缀有多长。</p>
+
+<p>两条 drafter 路线各有代价。自回归的 EAGLE 系列逐 token 往后猜，能建模依赖，但猜几个就串行跑几次，网络只能做浅。DFlash 这类块扩散并行 drafter 以目标模型隐藏层为条件，一次 forward 猜完整个 block，耗时基本不随 block size 线性增长，同样延迟预算下能做到 3 层甚至 5 层，block 也能拉更长。</p>
+
+<p>问题出在验证端：并行猜出来的 block 仍然从左往右核对，某个位置对不上，后面全部作废。而 DFlash 的训练目标是每个位置算一项交叉熵，再乘一个<em>写死的</em>位置衰减权重——越靠后权重越低，训练全程不变。这带来两个具体浪费：</p>
+
+<p>训到中后期，前几位已经很准，真正拖累接受长度的是后面的位置，固定权重却不会跟着后移；对单条样本来说，如果前几位已经猜错，后面几位验证时根本轮不到，分给它们的梯度等于白算。</p>
+
+<h2>把「平均接受几个」写成可求导的目标</h2>
+
+<p>D-PACE 从期望接受长度倒推权重。记第 i 位的通过率为 q<sub>i</sub>，那么「至少接受 k 个」的概率是前 k 位连乘，期望接受长度就是这些概率从 k=1 到 B 的和：</p>
+
+<p><code>E[tau] = sum over k=1..B of (product over i=1..k of q_i)</code></p>
+
+<p>训练时拿不到目标模型的真实通过率，D-PACE 沿用 EAGLE-2 的观察，用 drafter 给正确 token 的概率代替。这个近似在 MATH-500 上逐块统计与实测接受长度的秩相关达到 0.84，高于「各位置置信度直接相加」的 0.79。</p>
+
+<p>对这个近似目标求导，梯度恰好写成加权交叉熵：每个位置的 CE 乘一个权重。权重由两项相乘——前缀累积置信度（从第 1 位乘到当前位，近似「前面全过」的概率），以及后续价值（当前位自己算 1 个，再加上它被接受后平均还能接几个）。前者让猜错的样本自动压低后面位置的权重，后者让训准的样本把信号推向新的瓶颈位。整个计算只用 drafter 自己的概率，不额外跑目标模型。</p>
+
+<p>还有一个不能省的细节：非对称平滑。训练初期置信度普遍低，连乘几次就趋近 0，后面的位置几乎分不到权重。D-PACE 算权重时先把每个置信度往 1 拉一半（0.2 按 0.6 算），但交叉熵那项仍用原始概率；平滑只作用于权重，而且权重 detach、不参与反向传播。把下面这段标准库实现跑一遍，三个差异就直观了：</p>
+
+<pre><code>def weights(q, smooth):
+    hat = [x + smooth * (1.0 - x) for x in q]
+    prefix = []
+    run = 1.0
+    for x in hat:
+        run *= x
+        prefix.append(run)
+    out = []
+    for i in range(len(hat)):
+        tail = 1.0
+        rest = 0.0
+        for j in range(i + 1, len(hat)):
+            tail *= hat[j]
+            rest += tail
+        out.append(prefix[i] * (1.0 + rest))
+    total = sum(out)
+    return [x / total for x in out]
+
+
+early = [0.20, 0.30, 0.35, 0.40]
+late = [0.99, 0.99, 0.85, 0.96]
+for name, q in (("early", early), ("late ", late)):
+    qs = " ".join(format(x, ".2f") for x in q)
+    ws = " ".join(format(x, ".3f") for x in weights(q, 0.5))
+    print(name, "q =", qs, " w =", ws)
+fixed = [1.0, 0.8, 0.64, 0.512]
+total = sum(fixed)
+flat = " ".join(format(x / total, ".3f") for x in fixed)
+print("DFlash fixed decay w =", flat)
+flat0 = " ".join(format(x, ".3f") for x in weights(early, 0.0))
+print("no smoothing early w =", flat0)</code></pre>
+
+<pre><code>early q = 0.20 0.30 0.35 0.40  w = 0.495 0.288 0.154 0.063
+late  q = 0.99 0.99 0.85 0.96  w = 0.408 0.301 0.195 0.096
+DFlash fixed decay w = 0.339 0.271 0.217 0.173
+no smoothing early w = 0.695 0.215 0.071 0.020</code></pre>
+
+<p>末位权重从训练初期的 0.063 涨到 0.096，说明信号确实在往后挪；即便后期，D-PACE 也比固定衰减（末位 0.173）更集中在前几位，先把前缀练准。去掉平滑时末位只剩 0.020——后面几乎学不到东西。</p>
+
+<h2>为什么不干脆直接最大化接受长度</h2>
+
+<p>论文试了，训练直接崩：3 层 drafter、贪心解码下平均接受长度只有 1.03，猜的几乎全被拒，加速比 0.77×，比不用推测解码还慢。去掉平滑的 D-PACE 也一样崩。</p>
+
+<p>原因是「把 token 猜对」和「这个位置对接受长度的贡献」被塞进同一个梯度里，低置信度前缀会把后面的训练信号一起压死。D-PACE 的拆法很干净：近似目标只拿来算权重，真正更新模型的仍是逐 token 交叉熵，只是每个位置乘上动态权重。这是整篇论文最值得抄的设计——当可微代理和真实目标相关但不完全等价时，让代理只决定「学多少」，别决定「学什么」。</p>
+
+<h2>数字有多大，边界在哪</h2>
+
+<p>主实验用 Qwen3-4B 当目标模型，训了 3 层和 5 层 DFlash drafter，数学、代码、对话共 6 个 benchmark，贪心与采样都跑。所有设置下 D-PACE 都优于 DFlash：平均加速比 +8.0%~9.7%，平均接受长度 +8.5%~10.7%。3 层贪心这一组，加速比 2.93×→3.20×，接受长度 4.10→4.52；最高一项是 5 层贪心的 MATH-500，3.96×→4.47×。换到 Llama-3.1-8B-Instruct 和 Qwen3-8B，3 层贪心的平均接受长度分别涨约 12.5% 和 12.8%。</p>
+
+<p>Block size 的影响更能说明机制：3 层 drafter 上 B=8/12/16 时接受长度分别提升 5.2%/8.3%/10.2%。block 越长，靠后的位置越容易被前面的错误连累，固定权重分得越不准——这恰好是 D-PACE 要解决的问题。</p>
+
+<p>把已公布的接受长度放进一个最简延迟模型，可以看清每一项改动在动哪一段：</p>
+
+<pre><code>TT = 10.0
+TV = 10.0
+TD = 4.0
+
+
+def speedup(tau, draft_ms):
+    return tau * TT / (TV + draft_ms)
+
+
+base = speedup(4.10, TD)
+print("model: target step", TT, "ms, block verify", TV, "ms, draft", TD, "ms")
+for name, tau in (("DFlash 3L T=0", 4.10), ("D-PACE 3L T=0", 4.52), ("D-PAL 3L T=0", 4.57)):
+    sp = speedup(tau, TD)
+    gain = (sp / base - 1.0) * 100.0
+    print(name, "tau", format(tau, ".2f"), "speedup", format(sp, ".3f"), "gain", format(gain, ".1f") + "%")
+hidden = speedup(4.52, 0.0)
+gain = (hidden / speedup(4.52, TD) - 1.0) * 100.0
+print("draft hidden behind verify:", format(hidden, ".3f"), "gain", format(gain, ".1f") + "%")
+print("paper block-size sweep (accepted-length gain)")
+for block, value in ((8, 5.2), (12, 8.3), (16, 10.2)):
+    print("B =", block, "gain", format(value, ".1f") + "%")</code></pre>
+
+<pre><code>model: target step 10.0 ms, block verify 10.0 ms, draft 4.0 ms
+DFlash 3L T=0 tau 4.10 speedup 2.929 gain 0.0%
+D-PACE 3L T=0 tau 4.52 speedup 3.229 gain 10.2%
+D-PAL 3L T=0 tau 4.57 speedup 3.264 gain 11.5%
+draft hidden behind verify: 4.520 gain 40.0%
+paper block-size sweep (accepted-length gain)
+B = 8 gain 5.2%
+B = 12 gain 8.3%
+B = 16 gain 10.2%</code></pre>
+
+<p>这是玩具模型，不是复现：它给出 3.229×，论文实测 3.20×；把草稿时间完全藏起来算出 40% 增益，而真实硬件上的收益远小于此。差额来自固定开销、并发争用和不同实验设置——但方向没错：training loss 在抢接受长度，并发调度在抢草稿延迟。</p>
+
+<h2>接力的三篇论文在抢什么</h2>
+
+<p><strong>DMTP</strong>（arXiv:2611.37561）抢的是首 token。并行 block drafter 有一个结构性弱点：严格左到右验证时首位被拒，整个 block 作废。DMTP 让原生 MTP 模块先出第一个 token，再通过该 token embedding 上的一层轻量残差把隐藏状态注入 DFlash 生成剩余部分。有了一个确定的首 token，后面的位置整体前移一步，更好猜。Qwen3.6-27B、35B-A3B、Qwen3.8-Next-120B 上，长上下文接受长度比 DFlash2 最多高 35.64%，serving 吞吐比 DFlash 高 17.10%~23.75%。</p>
+
+<p><strong>PaPaSpec</strong>（arXiv:2611.37439）抢的是草稿时间本身。它用前缀与深度因果的 latent 条件 scheme，让多层并行 drafter 和验证并发跑，把草稿延迟完全藏在验证后面；等待新条件信息时，还在中间层上循环复用，drafter 体积不变而接受长度变长。H100 单请求七个 benchmark 平均 3.44~5.98×，比 DFlash 高 19%~31%，比 D-PACE 高 9%~18%；迁到 vLLM 后单 batch 比 D-PACE 高 5%~10%，16 并发以内 on SPEED-bench 高 1.7%~11.1%。</p>
+
+<p><strong>D-PAL</strong>（arXiv:2610.28355）指出 D-PACE 还有一个假设可以松：它的权重和 CE 都只看被记录的目标 token，把目标当成一个点质量。用 1−TV(p,q) 这个真实的单 token 接受概率做权重，并把 CE 换成 Rényi-1/2 散度，Qwen3-4B 上 T=0 的平均接受长度从 4.50 到 4.57，T=1 从 4.20 到 4.28。收益不大，但方向清楚：接受率该由分布重叠决定，不是某一个采样结果。</p>
+
+<h2>落地清单</h2>
+
+<p>已经在训 DFlash 类 drafter 的，先只换 loss 做 A/B：结构、推理代码、目标模型都不动，记录接受长度和 wall-clock 加速比两项，block size 尽量拉到 12 以上再看收益。新起项目的，优先选已内置 D-PACE 的训练栈（vLLM Speculators 或 SGLang SpecForge），别手写加权 CE——平滑和 detach 两个细节错了就会静默变差。</p>
+
+<p>部署侧先看瓶颈在哪一段：草稿时间还在关键路径上，就关注 PaPaSpec 那类并发方案；草稿已经藏起来了，再去看 DMTP 的首 token 质量。最后，别把论文里的加速比直接写进容量规划——3.44~5.98× 是单请求 H100 数字，你的 batch size 和硬件决定它能剩多少。</p>""",
+    "related": [
+        ("KV 缓存压缩与长上下文显存账本", "kv-cache-compression-long-context-2026/"),
+        ("SGLang 预填充 3.54 倍优化拆解", "sglang-prefill-354x-2026/"),
+        ("Qwen4-Max 每任务成本拆解", "qwen4-max-cost-per-task-2026/"),
+    ],
+},
+
+{
     "slug": "fp64-low-precision-gemm-2026",
     "category": "tooling",
     "date": "2026-11-29",

@@ -6,6 +6,285 @@
 """
 
 ARTICLES_EN = {
+'rsa-2048-ai-break-cirg-2026': {
+    "slug": "rsa-2048-ai-break-cirg-2026",
+    "category": "security",
+    "date": "2026-11-30",
+    "updated": "2026-11-30",
+    "tags": ["RSA-2048", "AI cryptanalysis", "CIRG", "post-quantum migration"],
+    "title": "The AI Broke RSA-2048 Claim Flipped: An Unpublished Statement and a Crypto Inventory That Actually Helps | DevTools Blog",
+    "description": "On 2026-11-30 the claim that a frontier lab broke RSA-2048 collapsed: an Anthropic engineer only shared a link to an independent review group. This post separates confirmed facts from specific claims and rumors, explains what VP versus VNP has to do with RSA, and ships runnable crypto inventory and GNFS magnitude scripts.",
+    "keywords": "RSA-2048 broken, AI cracked RSA, Claude RSA, Cryptography Incident Review Group, CIRG, frontier lab cryptanalysis, how to audit RSA keys, how to fix weak keys, key rotation checklist, crypto inventory script, crypto agility tutorial, post-quantum migration step by step, X25519MLKEM768, how to enable post-quantum TLS, how to detect weak encryption, TLS 1.3 audit, GNFS complexity, RSA-896 factorization, Scott Aaronson cryptanalysis, VP vs VNP, P versus NP cryptography, is RSA 2048 safe in 2026, AI math and cryptography, post-quantum encryption adoption, how to rotate SSH keys, factor RSA-2048 cost estimate, cryptographic inventory how to",
+    "h1": "The AI Broke RSA-2048 Claim Flipped: An Unpublished Statement and a Crypto Inventory That Actually Helps",
+    "summary": "Four characters of caption sent five million people looking for an RSA-2048 break; the poster then said it was just a link. Beyond the rumor, three things deserve engineering time: an inventory, algorithm agility, and real post-quantum handshake data.",
+    "body": """<p>On the afternoon of 2026-11-30, Anthropic engineer Steve Weis posted a link with a four-character caption: cryptography incident review group. His doctoral advisor was Ron Rivest, one of the three inventors of RSA. The site he linked, CIRG, had a blank "forthcoming statement" page. Views passed five million, and "Claude broke RSA-2048" became the default reading.</p>
+
+<p>Hours later he added a correction: he had merely shared a group of volunteer cryptographers, it had nothing to do with Anthropic, and it should not be read as a company announcement. Quantum Bit reported the reversal bluntly on 2026-11-30; The Decoder covered the same group and its 21 members with the correction attached.</p>
+
+<p>The interesting part is not whether RSA fell. It is that three different layers of information got folded into one headline: what is confirmed, what is specifically claimed but unsupported, and what the community invented. Separate them and you know what to change today, and what to leave alone.</p>
+
+<h2>Three layers, kept apart</h2>
+
+<p><strong>Confirmed:</strong> the institution. CIRG describes itself as a group of cryptographers reviewing and helping navigate cryptanalytic advances, advising on how to disclose a break, communicate with those affected, and plan for cryptographic resilience. Its 21 members include Dan Boneh of Stanford, Yael Tauman Kalai and Vinod Vaikuntanathan of MIT, Matthew Green of Johns Hopkins, and Vadim Lyubashevsky of IBM Research. As of this article, <code>cirg.org/statements/1/</code> contains one line: This statement has not been published yet.</p>
+
+<p><strong>Specifically claimed, without detail:</strong> Scott Aaronson in his 2026-11-27 post "Every call". Through a satirical fictional caller he states that he has specific information that labs will soon release a major breakthrough in theoretical cryptanalysis, which <em>will not lead to imminent danger</em> for any currently deployed cryptosystem. He separately says he has no specific, actionable information about the more extreme rumors, but cannot ignore them given how many earlier math rumors turned out correct. MIT professor and CIRG member Vinod Vaikuntanathan was blunter: some rumors are exaggerated, others are simply wrong.</p>
+
+<p><strong>Pure rumor:</strong> that RSA-2048 has been practically factored. As of 2026-11-30 there is no public evidence, announcement, or reproducible artifact. It started when developer Franz Bruckhoff relayed a weekend rumor and published a checklist for rotating SSH keys and changing certificates; Elon Musk then added that he had heard it from a few people. Neither statement is evidence.</p>
+
+<p>Why did everyone suspect Anthropic? There are real clues. According to Quantum Bit, two months earlier Steve Weis used Claude to port open source software to GPUs and, with more than two thousand idle cards over ten days, factored RSA-896. In July 2026 Anthropic published two crypto results: Claude spent roughly 60 hours finding a mathematical weakness in HAWK, a post-quantum signature candidate, and improved an attack on 7-round AES-128. A MIT CSAIL closed-door cryptography meeting two weeks ago even scheduled a session on understanding Anthropic research. All of that shows serious cryptanalysis work. None of it factors RSA-2048.</p>
+
+<h2>VP does not equal VNP, and your RSA key is fine</h2>
+
+<p>In the same post Aaronson dismantles another misreading: people heard VP not equal to VNP as VPN. VNP is Valiant's algebraic analogue of NP and VP his analogue of P. What was proved this week is that VP is not equal to VNP, a step toward P not equal to NP.</p>
+
+<p>The direction matters. P not equal to NP is a <em>necessary</em> condition for secure hardness-based cryptography, not a sufficient one. Aaronson points to Impagliazzo's 1995 five worlds: we would have to live in Cryptomania for one-way functions and secure encryption to exist. So even if AI helped prove P not equal to NP, that would open the first path toward proving modern cryptography secure, not toward breaking it. Turning "AI proved a complexity separation" into "AI broke RSA" reverses the arrow.</p>
+
+<p>That distinction is useful in engineering terms. A complexity result and the ability to factor a specific 2048-bit modulus at reasonable cost are separated by algorithms, constants, hardware, and implementation. "A theoretical breakthrough that creates no imminent danger" is exactly what that gap looks like from the outside.</p>
+
+<h2>896 bits to 2048 bits is not 2.3 times</h2>
+
+<p>RSA-896 was factored. RSA-2048 was not. Linear intuition badly understates the distance. The number field sieve has heuristic complexity L_n[1/3, c] = exp(c times (ln n)^(1/3) times (ln ln n)^(2/3)), with the empirical constant c = (64/9)^(1/3) approximately 1.923. This standard-library script gives the magnitude:</p>
+
+<pre><code>import math
+
+C = (64.0 / 9.0) ** (1.0 / 3.0)
+
+
+def log10_work(bits):
+    n = bits * math.log(10.0)
+    return C * (n ** (1.0 / 3.0)) * (math.log(n) ** (2.0 / 3.0)) / math.log(10.0)
+
+
+base = log10_work(896)
+print("GNFS constant c =", round(C, 6))
+for bits in (896, 1024, 2048, 3072):
+    work = log10_work(bits)
+    print(bits, "log10_work", format(work, ".2f"), "vs_896", format(10 ** (work - base), ".2e"))
+gap = log10_work(2048) - log10_work(896)
+print("2048 minus 896 (decimal digits):", round(gap, 2))</code></pre>
+
+<pre><code>GNFS constant c = 1.922999
+896 log10_work 41.21 vs_896 1.00e+00
+1024 log10_work 43.59 vs_896 2.38e+02
+2048 log10_work 58.14 vs_896 8.47e+16
+3072 log10_work 68.66 vs_896 2.83e+27
+2048 minus 896 (decimal digits): 16.93</code></pre>
+
+<p>This is an asymptotic magnitude sketch, not measured work: it omits the o(1) term, memory bandwidth, parallel efficiency, and cannot predict GPU hours for a specific factorization. It is enough to show that extrapolating RSA-896 to RSA-2048 adds about seventeen decimal orders of magnitude. Halving a constant in one stage of an algorithm and erasing seventeen orders of magnitude are different undertakings.</p>
+
+<h2>Three things worth doing today</h2>
+
+<p>First, inventory, not rotation. Find the configs and source lines still using 1024-bit RSA, MD5, or TLS 1.0 and 1.1. This script needs only the standard library and scans a directory. I ran it against four sample configs and hit one real trap: "TLSv1.3" contains the substring "tlsv1", so without an explicit exclusion every modern config is reported as legacy.</p>
+
+<pre><code>import os
+import sys
+
+WEAK_HASH = ("md5", "sha1", "sha-1", "rc4")
+OLD_TLS = ("tlsv1", "tlsv1.1", "tls1.0", "sslv3")
+KEY_SIZES = ("512", "1024", "2048", "3072", "4096")
+
+root = sys.argv[1]
+rows = []
+for base, dirs, files in os.walk(root):
+    dirs.sort()
+    for name in sorted(files):
+        path = os.path.join(base, name)
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            continue
+        for num, line in enumerate(lines, 1):
+            low = line.lower()
+            if "rsa" in low or "key_bits" in low or "keysize" in low:
+                for size in KEY_SIZES:
+                    if size in low:
+                        if size in ("512", "1024"):
+                            rows.append((name, "RSA " + size + " too small", num))
+                        break
+            for token in WEAK_HASH:
+                if token in low and not line.lstrip().startswith("#"):
+                    rows.append((name, "weak hash " + token, num))
+                    break
+            if "tlsv1.3" not in low:
+                for token in OLD_TLS:
+                    if token in low:
+                        rows.append((name, "legacy TLS " + token, num))
+                        break
+
+print("file                 issue                        line")
+for name, issue, line in rows:
+    print(name.ljust(20) + issue.ljust(28) + str(line))
+high = sum(1 for row in rows if "too small" in row[1] or "weak hash" in row[1])
+print("findings:", len(rows), " high:", high)
+print("verdict:", "REVIEW NOW" if high else "CLEAN")</code></pre>
+
+<pre><code>file                 issue                        line
+app.conf            RSA 1024 too small          2
+legacy.py           weak hash md5               5
+nginx.conf          legacy TLS tlsv1            3
+findings: 3  high: 2
+verdict: REVIEW NOW</code></pre>
+
+<p>Second, build crypto agility. Do not hardcode algorithm choices into business logic: key sizes, signature algorithms, and TLS suites should come from configuration or capability negotiation, and certificate rotation needs an automated path. The easiest fact to miss here is that even a real break would be disclosed through a process, which is precisely why CIRG exists, not as a tweet telling everyone to rotate keys. Without an inventory and an automated rotation path, that day becomes manual firefighting.</p>
+
+<p>Third, check where post-quantum handshakes actually stand. Cloudflare Radar reports that about 72.7 percent of HTTPS requests across its network use post-quantum key exchange, mainly X25519MLKEM768, a hybrid of classical X25519 and ML-KEM; Chrome 131+, Edge 131+, and Firefox 132+ support it. Migration is already running, not a future topic. That percentage is traffic on Cloudflare's network, not global coverage, and origin support is a separate measurement.</p>
+
+<p>Three things not to do are equally clear: do not bulk-rotate keys on a rumor, which creates a real operational incident; do not disable TLS 1.3 or enable a private "quantum resistant" suite to feel safer; and do not treat an unpublished statement page as a published conclusion.</p>
+
+<p>The rumor will fade. The inventory stays. When CIRG finally publishes, people with a list will edit config; people without one become the news.</p>""",
+    "related": [
+        ("How to audit and fix the nginx HTTP/2 CVEs", "nginx-http2-rce-2026/"),
+        ("How to audit AI coding tool data-training switches", "ai-coding-tools-data-training-privacy-2026/"),
+        ("How to fix supply chain poisoning with hashed dependencies", "php2shell-black-october-2026/"),
+    ],
+},
+'dpace-speculative-decoding-2026': {
+    "slug": "dpace-speculative-decoding-2026",
+    "category": "ai",
+    "date": "2026-11-30",
+    "updated": "2026-11-30",
+    "tags": ["D-PACE", "speculative decoding", "DFlash", "LLM inference"],
+    "title": "One Loss Change in Speculative Decoding: Where D-PACE Finds 8 to 9.7 Percent | DevTools Blog",
+    "description": "D-PACE from Harvard and MIT entered NeurIPS 2026 Spotlight: no drafter architecture change, no inference change, 2.3 percent extra training time, and 8.0 to 9.7 percent higher wall-clock speedup. This post derives both factors of the weighted cross-entropy, explains why asymmetric smoothing is mandatory, and covers DMTP, PaPaSpec, and D-PAL.",
+    "keywords": "D-PACE, speculative decoding, dynamic position aware cross entropy, DFlash, drafter training, parallel drafting, MTP, DMTP, PaPaSpec, acceptance length, how to train speculative decoder, speculative decoding tutorial, reduce LLM latency step by step, vLLM speculators, SGLang SpecForge, weighted cross entropy, NeurIPS 2026 Spotlight, Qwen3.6 speculative decoding, Llama-3.1-8B speedup, how to improve speculative decoding acceptance rate, speculative decoding speedup formula, block diffusion drafter, rejection sampling acceptance, draft latency hiding, how to fix low acceptance rate",
+    "h1": "One Loss Change in Speculative Decoding: Where D-PACE Finds 8 to 9.7 Percent",
+    "summary": "Training a step went from 173 to 177 milliseconds, and wall-clock speedup improved by 8.0 to 9.7 percent. The gain comes from redistributing training signal by how much each position can contribute to accepted length, not from a new model or a new inference path.",
+    "body": """<p>Start with the contrast: on a single H200, one training step went from 173 to 177 milliseconds, a 2.3 percent increase. On Qwen3-4B, average wall-clock speedup across six benchmarks rose by 8.0 to 9.7 percent. Only one thing changed: the drafter training loss.</p>
+
+<p>That is D-PACE, Dynamic Position-Aware Cross-Entropy, from Harvard and MIT, arXiv:2605.18810, accepted as a NeurIPS 2026 Spotlight, co-first authors Tianyu Wu and Yu Yao, advised by Ju Li and Yilun Du. The 2026-11-30 report from Machine Heart carries the full numbers and the production story: section 7.2 of Meta's Muse Glimmer 30B technical report, arXiv:2610.24628, says its DFlash drafter was trained with D-PACE; NVIDIA Model Optimizer and DFlash 2 made it the default; vLLM Speculators and SGLang SpecForge support it.</p>
+
+<p>Two more papers landed on arXiv the same period, DMTP (2611.37561, submitted 11-27) and PaPaSpec (2611.37439, same day). Together they carve up the remaining latency in speculative decoding.</p>
+
+<h2>One rejection throws away the whole block</h2>
+
+<p>Speculative decoding splits the work: a small drafter proposes a block of tokens, a large target model verifies them in one forward pass with no change to output distribution. Speed depends on two things, how fast the drafter runs and how long the accepted prefix is.</p>
+
+<p>The two drafter families pay differently. Autoregressive ones such as EAGLE model token dependencies but run serially, so networks stay shallow. Block diffusion drafters such as DFlash condition on target hidden states and predict the entire block in one pass; cost barely grows with block size, so the same latency budget buys 3 or 5 layers and a longer block.</p>
+
+<p>The bottleneck moved to verification. The parallel block is still checked left to right, and a mismatch at position k discards everything after it. DFlash training computes a cross-entropy term per position and multiplies it by a <em>fixed</em> positional decay, lower for later positions, unchanged throughout training. That wastes work in two specific ways:</p>
+
+<p>Late in training the first positions are already accurate and the ones limiting accepted length are further back, but fixed weights never move. For an individual sample, if an early position is wrong, later positions are never verified, so their gradient is wasted.</p>
+
+<h2>Writing expected accepted length as a differentiable target</h2>
+
+<p>D-PACE derives weights from expected accepted length. With q_i as the pass rate at position i, the probability of accepting at least k is the product of the first k terms, and expected accepted length sums those probabilities from k=1 to B:</p>
+
+<p><code>E[tau] = sum over k=1..B of (product over i=1..k of q_i)</code></p>
+
+<p>Training does not have the target model's true pass rate, so D-PACE follows EAGLE-2 and uses the drafter's probability on the correct token. On MATH-500 the rank correlation between this proxy and measured accepted length is 0.84, versus 0.79 for simply summing per-position confidences.</p>
+
+<p>Differentiating that proxy yields a weighted cross-entropy: each position's CE times a weight built from two factors. Cumulative confidence multiplies pass rates from position one to the current one, approximating "everything before survived". Continuation value counts the current token plus how many more are expected afterwards. The first automatically suppresses later weights for samples that already went wrong; the second shifts signal toward the new bottleneck once earlier positions are trained. Only the drafter's own probabilities are used, so the target model never runs extra passes.</p>
+
+<p>One detail cannot be dropped: asymmetric smoothing. Early in training confidences are low and their product collapses toward zero, leaving almost no weight for later positions. D-PACE pulls each confidence halfway toward one when computing weights, so 0.2 becomes 0.6, while the cross-entropy term keeps the original probability. Smoothing touches only the weights, which are detached from backpropagation. Run this standard-library implementation to see all three effects:</p>
+
+<pre><code>def weights(q, smooth):
+    hat = [x + smooth * (1.0 - x) for x in q]
+    prefix = []
+    run = 1.0
+    for x in hat:
+        run *= x
+        prefix.append(run)
+    out = []
+    for i in range(len(hat)):
+        tail = 1.0
+        rest = 0.0
+        for j in range(i + 1, len(hat)):
+            tail *= hat[j]
+            rest += tail
+        out.append(prefix[i] * (1.0 + rest))
+    total = sum(out)
+    return [x / total for x in out]
+
+
+early = [0.20, 0.30, 0.35, 0.40]
+late = [0.99, 0.99, 0.85, 0.96]
+for name, q in (("early", early), ("late ", late)):
+    qs = " ".join(format(x, ".2f") for x in q)
+    ws = " ".join(format(x, ".3f") for x in weights(q, 0.5))
+    print(name, "q =", qs, " w =", ws)
+fixed = [1.0, 0.8, 0.64, 0.512]
+total = sum(fixed)
+flat = " ".join(format(x / total, ".3f") for x in fixed)
+print("DFlash fixed decay w =", flat)
+flat0 = " ".join(format(x, ".3f") for x in weights(early, 0.0))
+print("no smoothing early w =", flat0)</code></pre>
+
+<pre><code>early q = 0.20 0.30 0.35 0.40  w = 0.495 0.288 0.154 0.063
+late  q = 0.99 0.99 0.85 0.96  w = 0.408 0.301 0.195 0.096
+DFlash fixed decay w = 0.339 0.271 0.217 0.173
+no smoothing early w = 0.695 0.215 0.071 0.020</code></pre>
+
+<p>The last position rises from 0.063 to 0.096, so signal really moves backward; even late in training D-PACE stays more front-loaded than fixed decay at 0.173, getting the prefix right first. Without smoothing the last position gets 0.020 and barely learns.</p>
+
+<h2>Why not just maximize accepted length</h2>
+
+<p>The paper tried. Training collapsed: with a 3-layer drafter and greedy decoding, mean accepted length was 1.03, almost every proposal was rejected, and speedup was 0.77 times, slower than no speculative decoding at all. D-PACE without smoothing collapsed too.</p>
+
+<p>The reason is that "guess the token right" and "this position's contribution to accepted length" land in the same gradient, and a low-confidence prefix crushes the signal behind it. D-PACE separates them cleanly: the proxy only decides weights; the model is still updated by ordinary per-token cross-entropy. That is the most portable design here. When a differentiable proxy correlates with the real objective but is not identical to it, let the proxy decide how much to learn, not what to learn.</p>
+
+<h2>How large is the gain, and where does it stop</h2>
+
+<p>The main experiment used Qwen3-4B as target with 3-layer and 5-layer DFlash drafters, six benchmarks across math, code, and chat, both greedy and sampled decoding. D-PACE beat DFlash in every setting: speedup up 8.0 to 9.7 percent, mean accepted length up 8.5 to 10.7 percent. For 3 layers greedy, speedup went 2.93 to 3.20 and accepted length 4.10 to 4.52; the best cell was 5-layer greedy MATH-500, 3.96 to 4.47. On Llama-3.1-8B-Instruct and Qwen3-8B, 3-layer greedy accepted length rose about 12.5 and 12.8 percent.</p>
+
+<p>Block size makes the mechanism visible: at 8, 12, and 16 tokens, accepted-length gains were 5.2, 8.3, and 10.2 percent. Longer blocks give later positions more chance to be dragged down by an earlier error, exactly the case fixed weights handle badly.</p>
+
+<p>Putting published accepted lengths into a minimal latency model shows which term each improvement attacks:</p>
+
+<pre><code>TT = 10.0
+TV = 10.0
+TD = 4.0
+
+
+def speedup(tau, draft_ms):
+    return tau * TT / (TV + draft_ms)
+
+
+base = speedup(4.10, TD)
+print("model: target step", TT, "ms, block verify", TV, "ms, draft", TD, "ms")
+for name, tau in (("DFlash 3L T=0", 4.10), ("D-PACE 3L T=0", 4.52), ("D-PAL 3L T=0", 4.57)):
+    sp = speedup(tau, TD)
+    gain = (sp / base - 1.0) * 100.0
+    print(name, "tau", format(tau, ".2f"), "speedup", format(sp, ".3f"), "gain", format(gain, ".1f") + "%")
+hidden = speedup(4.52, 0.0)
+gain = (hidden / speedup(4.52, TD) - 1.0) * 100.0
+print("draft hidden behind verify:", format(hidden, ".3f"), "gain", format(gain, ".1f") + "%")
+print("paper block-size sweep (accepted-length gain)")
+for block, value in ((8, 5.2), (12, 8.3), (16, 10.2)):
+    print("B =", block, "gain", format(value, ".1f") + "%")</code></pre>
+
+<pre><code>model: target step 10.0 ms, block verify 10.0 ms, draft 4.0 ms
+DFlash 3L T=0 tau 4.10 speedup 2.929 gain 0.0%
+D-PACE 3L T=0 tau 4.52 speedup 3.229 gain 10.2%
+D-PAL 3L T=0 tau 4.57 speedup 3.264 gain 11.5%
+draft hidden behind verify: 4.520 gain 40.0%
+paper block-size sweep (accepted-length gain)
+B = 8 gain 5.2%
+B = 12 gain 8.3%
+B = 16 gain 10.2%</code></pre>
+
+<p>This is a toy model, not a reproduction: it gives 3.229 times against the paper's measured 3.20, and hiding drafting entirely yields a 40 percent gain where real hardware gains are far smaller. The difference is fixed overhead, contention, and different experimental setups, but the direction holds: the training loss attacks accepted length, and concurrent scheduling attacks draft latency.</p>
+
+<h2>What the follow-up papers attack</h2>
+
+<p><strong>DMTP</strong>, arXiv:2611.37561, attacks the first token. Parallel block drafters have a structural weakness: under strict left-to-right verification, rejecting position one discards everything. DMTP has a native MTP module propose the first token, then injects its hidden state into DFlash through a lightweight residual on that token embedding. With a concrete first token, the rest of the block shifts one step forward and gets easier. On Qwen3.6-27B, 35B-A3B, and Qwen3.8-Next-120B, long-context accepted length rose up to 35.64 percent over DFlash2, and serving throughput 17.10 to 23.75 percent over DFlash.</p>
+
+<p><strong>PaPaSpec</strong>, arXiv:2611.37439, attacks drafting time itself. A prefix- and depth-causal latent conditioning scheme lets a multi-layer parallel drafter run concurrently with verification, hiding drafting latency completely; while waiting for new conditioning information it loops over intermediate layers, growing accepted length without growing the drafter. On H100 single-request decoding across seven benchmarks it averaged 3.44 to 5.98 times, 19 to 31 percent over DFlash and 9 to 18 percent over D-PACE. In vLLM it gains 5 to 10 percent over D-PACE in single-batch serving and 1.7 to 11.1 percent on SPEED-bench with up to 16 concurrent requests.</p>
+
+<p><strong>D-PAL</strong>, arXiv:2610.28355, points out one loose assumption: D-PACE weights and CE both look only at the recorded target token, treating the target as a point mass. Using 1 minus total variation between target and draft distributions as the acceptance signal, and replacing CE with Rényi-1/2 divergence, raises mean accepted length on Qwen3-4B from 4.50 to 4.57 at T=0 and 4.20 to 4.28 at T=1. Small gains, clear direction: acceptance should come from distribution overlap, not one sampled outcome.</p>
+
+<h2>Shipping checklist</h2>
+
+<p>If you already train a DFlash-style drafter, start with an A/B on the loss alone: leave architecture, inference code, and target model untouched; record accepted length and wall-clock speedup; push block size past 12 before judging the gain. For new projects, pick a stack with D-PACE built in, vLLM Speculators or SGLang SpecForge, rather than hand-writing weighted CE; smoothing and detach are easy to get wrong, and the failure is silent.</p>
+
+<p>On the serving side, locate the bottleneck first. If drafting is still on the critical path, look at concurrent approaches such as PaPaSpec. Once drafting is hidden, work on first-token quality as DMTP does. And do not put paper speedups straight into capacity planning: 3.44 to 5.98 times is a single-request H100 number, and your batch size and hardware decide how much survives.</p>""",
+    "related": [
+        ("How to audit and fix the nginx HTTP/2 CVEs", "nginx-http2-rce-2026/"),
+        ("KV cache compression and the long-context memory bill", "kv-cache-compression-long-context-2026/"),
+        ("SGLang prefill 3.54x optimization breakdown", "sglang-prefill-354x-2026/"),
+    ],
+},
+
 'fp64-low-precision-gemm-2026': {
     "slug": "fp64-low-precision-gemm-2026",
     "category": "tooling",
