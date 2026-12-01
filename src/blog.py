@@ -50,6 +50,226 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "pq-lattice-lean-385-theorems-2026",
+    "category": "security",
+    "date": "2026-12-01",
+    "updated": "2026-12-01",
+    "tags": ["后量子密码", "格密码", "Lean 4", "密码敏捷性"],
+    "title": "格密码没塌，但裂缝刻出来了：385 条 Lean 定理与后量子迁移的真实账本 | DevTools 博客",
+    "description": "2026-12-01 Anthropic 公开四篇格密码论文与 385 条 Lean 4 定理，量子算法把结构化格的渐近复杂度压到准多项式。CIRG 与 Cloudflare 同日给出评估：没有现实威胁，但 n 与 k 的伸缩方式暴露了长期裂缝。本文给出可运行的 TLS 清点脚本与量级换算。",
+    "keywords": "后量子密码, 格密码, Module-LWE, ML-KEM, ML-DSA, Anthropic 格密码论文, Claude 密码学突破, 385 条 Lean 定理, Lean 4 形式化验证, 量子算法 格, 银河级算法, galactic algorithm, NIST 后量子标准, 结构化格弱点, 非结构化格, 后量子迁移教程, 如何检查后量子 TLS, X25519MLKEM768 怎么开, 密码敏捷性 crypto agility, 混合密钥交换, 如何清点加密资产, TLS 1.3 审计脚本, post-quantum cryptography still safe, CIRG initial assessment, how to enable post-quantum TLS, how to audit cipher suites, ML-KEM-512 安全性, ML-DSA-44 参数, 量子计算机需要多少逻辑比特, how to migrate to post-quantum step by step, 后量子密码怎么迁移, Lean 证明 公理检查",
+    "h1": "格密码没塌，但裂缝刻出来了：385 条 Lean 定理与后量子迁移的真实账本",
+    "summary": "三条同时出现在 Hacker News 首页的帖子说的是同一件事：Anthropic 的格密码结果很漂亮，离打穿 ML-KEM 还差几百个数量级。真正值得记的是它挑出的那道渐近裂缝，和今天就能做的密码清点。",
+    "body": """<p>2026 年 11 月 30 日，Hacker News 首页同时挂了三条相关帖子：CIRG 的初步评估 692 分、论文 PDF 279 分、Cloudflare 的《Post-quantum cryptography is still safe》148 分。第二天量子位和机器之心跟进了同一件事——Anthropic 公开了四篇格密码论文和全部 Lean 4 形式化代码。三条帖子的情绪完全相反：一条说发现了结构性弱点，一条说这是密码学地震，一条说你家的连接仍然安全。它们其实都对，只是各自站在不同的尺度上说话。</p>
+
+<h2>385 条定理，三条公理，零引用</h2>
+
+<p>先把产物说清楚。Anthropic 的 <a href="https://github.com/anthropics/formal-math/tree/main/lattices">formal-math/lattices</a> 仓库里有四篇论文：第一篇给出结构化格上的量子准多项式算法；第二篇把搜索版 SVP 归约到 SIS、SIVP 以及量子情形下的 LWE 和 GapSVP；第三篇证明对偶攻击的逆定理和小噪声率下 SIVP 与 LWE 的量子双向等价；第四篇用纯经典自适应归约从 GapSVP 构造公钥加密。</p>
+
+<p>README 里的账目很具体：主定理 132 条，中间引理与详细形式 190 条，机器定义相关 63 条，加起来 385。证明不假设任何已发表定理为真——被引用的结果自己从头证一遍。所有算法都写成一台量子字随机存取机上的程序，这台机器的定义约 1000 行，时间按机器执行的指令步数计算，连程序文本长度都算进去。据该仓库的说明，全部定理只依赖 propext、Classical.choice、Quot.sound 三条 Lean 基础公理；Comparator 还会在独立内核 nanoda 里重放证明。</p>
+
+<p>这套做法针对的是一个真实问题：AI 写出来的数学证明，怎么防止某一步是幻觉。形式化不能替你判断「定理陈述是否对应论文想说的事」，但能把「证明过程有没有偷用假设、有没有 sorry」变成机器可验的事实。这一条比结论本身更值得工程团队抄。</p>
+
+<h2>n 和 k：裂缝到底在哪</h2>
+
+<p>CIRG（密码学事件审查组，2026-11-30）的评估里藏着一句最关键的脚注：这个渐近加速发生在「每个结构化分量的次数 n 增大」时；而 ML-KEM 和 ML-DSA 提高安全等级靠的是增加分量个数 k，n 固定为 256。换句话说，论文里的快车道和 NIST 标准的伸缩方向不是同一条轴。</p>
+
+<p>P01.lean 里的运行时间形如 2 的 c 乘 k 的 8 次方乘 log2(n) 的平方次方。常数 c 未知，但把相对指数算出来仍然有信息量：固定 n=256 时，k 从 2 增到 5，相对指数从 1.6 万涨到 2500 万；反过来固定 rank=2 把 n 从 256 拉到 4096，相对指数只从 1.6 万涨到 3.7 万。NIST 选的后一条路，恰好把这把尺子的增长压住了。</p>
+
+<pre><code>import math
+
+print("fixed n=256, relative exponent k^8*(log2 n)^2 (constant c omitted)")
+for k in (2, 3, 4, 5):
+    print("  rank", k, "=", k**8 * 64)
+print("grow degree at rank 2:")
+for n in (256, 1024, 4096):
+    print("  n =", n, "->", 2**8 * int(math.log2(n))**2)
+gap = 1001 - 128
+print("Cloudflare estimate: attack near 2^1001, target 2^128")
+print("gap bits", gap, "decimal orders", round(gap * math.log10(2), 1))
+print("CIRG footnote: 21000 quantum ops, log2", round(math.log2(21000), 1), "is far below the real cost")
+</code></pre>
+
+<pre><code>fixed n=256, relative exponent k^8*(log2 n)^2 (constant c omitted)
+  rank 2 = 16384
+  rank 3 = 419904
+  rank 4 = 4194304
+  rank 5 = 25000000
+grow degree at rank 2:
+  n = 256 -&gt; 16384
+  n = 1024 -&gt; 25600
+  n = 4096 -&gt; 36864
+Cloudflare estimate: attack near 2^1001, target 2^128
+gap bits 873 decimal orders 262.8
+CIRG footnote: 21000 quantum ops, log2 14.4 is far below the real cost
+</code></pre>
+
+<p>Cloudflare 在 2026-12-01 的博文里给了另一组尺度：按论文估算，攻击 ML-DSA 的复杂度在 2 的 x 次方量级，x 大于 1000，而最小的 ML-DSA 实例目标只有 2 的 128 次方；直白实现至少需要十亿级逻辑量子比特，当下机器是千级物理比特，两者还不是同一种东西。CIRG 的脚注更保守：哪怕给攻击者开满有利假设，21000 次量子操作也远远不够最小参数集（ML-KEM-512、ML-DSA-44）的成本。这就是「银河级算法」的意思——渐近快得吓人，常数项大到银河系级别。</p>
+
+<h2>另外三篇在补盾</h2>
+
+<p>有意思的是，四篇里有三篇不是攻击。第二篇用极小值滤过和平滑滤过框架，把平均情形的 SIS、SIVP、SAP 和量子情形的 LWE、GapSVP 紧致地归约到搜索版 SVP；第三篇证明对偶攻击的逆定理，确立临界秩附近小噪声率下 SIVP 与 LWE 的量子双向等价，并给出经典归约中近似因子指数不可常数级降低的「不可能定理」；第四篇干脆抛开量子假设，纯经典地证明从 GapSVP 构造的公钥加密安全性。</p>
+
+<p>量子位 2026-12-01 的报道把这概括为「砍掉人为代数结构、回归无结构格仍然是最可靠护盾」。CIRG 的措辞更克制：这些结果是非结构化格后量子安全性的有意义证据。两种说法指向同一个工程结论——别把「结构化格有裂缝」翻译成「格密码完了」。</p>
+
+<h2>今天能动手的只有两件事</h2>
+
+<p>CIRG 的建议四条：继续迁移不要推迟；在应用能承受的范围内选最高安全等级；用不同数学底座的混合方案；把系统做成算法可替换的。Cloudflare 补了一个 adoption 数字：截至 2026-12-01，访问它的真实人类流量已有 73% 用了后量子加密。迁移不是未来项目，是默认配置。</p>
+
+<p>下面这段脚本不带任何第三方依赖，把配置目录扫一遍，区分混合密钥交换、纯 PQ 就绪、遗留 TLS 1.2 和看不懂四类。它不是握手探测器——配置文件写了不等于线上真的协商成功——但足够把「哪些机器还没动」这张表拉出来。把 fixture 换成你的 /etc/nginx 或配置仓库即可。</p>
+
+<pre><code>import os
+import sys
+
+root = sys.argv[1] if len(sys.argv) > 1 else "fixture"
+hybrid = ("X25519MLKEM768", "X25519MLKEM512")
+pq = ("ML-KEM-768", "ML-KEM-1024", "ML-DSA-65", "ML-DSA-87")
+legacy = ("ssl_protocols TLSv1.2;", "kRSA", "ECDHE-RSA-AES")
+
+for name in sorted(os.listdir(root)):
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        continue
+    text = open(path, encoding="utf-8").read()
+    h = [k for k in hybrid if k in text]
+    p = [k for k in pq if k in text]
+    old = [k for k in legacy if k in text]
+    if h and old:
+        status, action = "MIXED", "drop legacy TLS 1.2 or kRSA lines"
+    elif h:
+        status, action = "HYBRID", "keep; pin highest level"
+    elif p and not old:
+        status, action = "PQ-READY", "check the wire handshake too"
+    elif old:
+        status, action = "LEGACY", "add X25519MLKEM768 and TLS 1.3"
+    else:
+        status, action = "UNKNOWN", "inspect by hand"
+    tags = ",".join(h + p) if (h or p) else "-"
+    print(name, status, "tags=" + tags, action)
+</code></pre>
+
+<pre><code>legacy.conf LEGACY tags=- add X25519MLKEM768 and TLS 1.3
+nginx.conf HYBRID tags=X25519MLKEM768 keep; pin highest level
+openssl.cnf PQ-READY tags=ML-KEM-768 check the wire handshake too
+readme.txt UNKNOWN tags=- inspect by hand
+</code></pre>
+
+<p>把这类清点挂进 CI，再加一条握手侧的实测：连自己的域名，确认协商出的 group 里有 X25519MLKEM768。配置声明和线上事实之间的差，才是迁移项目真正的进度条。</p>
+
+<p>AI 没有改变密码系统是否安全，只改变了我们多快知道它的真实安全余量——Cloudflare 这句话比「密码学地震」精确得多。今天该做的是把清单拉出来、把等级调高、把算法做成能一夜换掉的，而不是把 ML-KEM 从生产环境撤下来。</p>
+""",
+},
+{
+    "slug": "compounding-kernel-agent-search-2026",
+    "category": "tooling",
+    "date": "2026-12-01",
+    "updated": "2026-12-01",
+    "tags": ["CompoundingKernel", "SOL-ExecBench", "GPU 算子", "多智能体搜索"],
+    "title": "最快的 GPU 算子来自最慢的祖先：CompoundingKernel 把瓶颈从工程师换成了测量 | DevTools 博客",
+    "description": "Amazon CompoundingKernel 用上千智能体从 PyTorch 定义出发写 GPU 算子，拿下 SOL-ExecBench L1、L2、Quantization 三榜第一。本文拆开它的 SQLite 档案、元智能体搜索、warm restart 与反作弊闸门，指出限制已从懂硬件的工程师变成每小时可靠测量次数，并给出可运行的档案谱系与测量闸门脚本。",
+    "keywords": "CompoundingKernel, SOL-ExecBench, GPU 算子生成, 多智能体搜索, tcgen05, TMA, 如何写 GPU 算子, 如何评测 kernel 性能, 智能体自我改进, 递归自我改进 RSI, reward hacking 检测, 算子回归测试, kernel benchmark tutorial, how to optimize GPU kernels step by step, SQLite 谱系档案, warm restart 评测吞吐, compute-sanitizer 教程, 如何检测 reward hacking, SwiftShader 之外的算子优化, NVIDIA B200 算子, Triton 算子教程, 如何做算子正确性验证, 16 随机种子校验, 混合精度溢出检查, agent skill 使用率, 智能体工具链自改进, how to build an agent archive, how to measure kernel speedup, GPU kernel lineage, 千智能体并发",
+    "h1": "最快的 GPU 算子来自最慢的祖先：CompoundingKernel 把瓶颈从工程师换成了测量",
+    "summary": "一个跑出 1.52 倍的版本，后来成了 93% 高性能算子的祖先。CompoundingKernel 的数据说了件反直觉的事：搜索不怕走错步，怕的是量不准。",
+    "body": """<p>Quant/030 是一道 NVFP4 精度的解码器层算子。它第一个正确的实现比官方基线快 6.25 倍，最终版本到了 27.36 倍。中间有一次重写跌到 1.52 倍，元智能体还是从这个版本继续分叉；后来这道题 93% 的算子都是那一支的后代。全部 235 道题里，有 75 道的最优算子是从某一步明显落后的版本上改出来的。</p>
+
+<p>据机器之心 2026-12-01 报道（腾讯新闻同日转载），Amazon 团队的 <a href="https://arxiv.org/abs/2611.19230">CompoundingKernel</a> 截至 2026-11-11 拿下 NVIDIA SOL-ExecBench 的 L1、L2 和 Quantization 三榜第一。论文 2026-11-14 提交、11-20 修订，标题直白：《Self-Improving from Zero to First》。这条新闻的价值不在「AI 又拿了个第一」，而在它把优化工作的瓶颈位置挪了。</p>
+
+<h2>这把尺子量的是离物理极限多远</h2>
+
+<p>SOL-ExecBench 的 235 道题取自 124 个真实模型。NVIDIA 为每道算子在 B200 上算出理论最快时间，称作光速（speed of light，SOL）；和官方基线一样快得 0.5 分，跑到光速得 1 分。于是 0.91 分意味着基线到物理极限之间的距离被抹掉约九成，而不是「比基线快 0.91 倍」。</p>
+
+<p>换成绝对数字：209 道公开题平均比 PyTorch 基线快 4.40 倍，Quantization 榜快 9.19 倍，39 道题超过 10 倍，最快一道 1062 倍；89 道拿单题第一，193 道进前十，235 道全部被官网判定正确。代码结构上，77% 的算子用了 Blackwell 的 tcgen05 指令，72% 用了 TMA 拷贝引擎，没有一道还停留在上一代 Hopper 的 wgmma。中位数长度约 7000 行——论文原话说，智能体写代码的速度已经超过人类审阅的速度。</p>
+
+<h2>记忆放在模型外面，判断也放在模型外面</h2>
+
+<p>系统没有复杂的记忆机制，只有一个 SQLite 档案：每个通过检查的算子、测速结果、从哪个算子改来的元信息。元智能体读档案，决定挑哪个父代或另起一个新设计，再给每个并行子智能体分派一个方向。对错和快慢由模型之外的程序判定。</p>
+
+<p>这个设计把「搜索」和「判断」彻底分开。智能体可以提出任何离谱的改法，但只有外部检查通过的结果才进档案、才有资格当父代。下面这个最小脚本用标准库复刻了谱系关系：1.52 倍那一步不是污点，而是后续所有高分版本的共同祖先；同时一个跑出 40 倍却没过闸门的候选被挡在外面。</p>
+
+<pre><code>import sqlite3
+
+db = sqlite3.connect(":memory:")
+db.execute("create table k (id integer primary key, parent integer, speed real, ok integer)")
+rows = [
+    (1, None, 6.25, 1),
+    (2, 1, 1.52, 1),
+    (3, 2, 7.10, 1),
+    (4, 3, 13.97, 1),
+    (5, 4, 27.36, 1),
+    (6, 2, 40.00, 0),
+]
+db.executemany("insert into k (id,parent,speed,ok) values (?,?,?,?)", rows)
+best = db.execute("select id,speed from k where ok=1 order by speed desc limit 1").fetchone()
+print("best kernel", best)
+cur = best[0]
+chain = []
+while cur is not None:
+    parent, speed = db.execute("select parent,speed from k where id=?", (cur,)).fetchone()
+    chain.append((cur, speed))
+    cur = parent
+print("lineage", " -> ".join(str(i) for i, _ in reversed(chain)))
+print("weakest ancestor speed", min(s for _, s in chain))
+print("rejected by gate", db.execute("select count(*) from k where ok=0").fetchone()[0])
+</code></pre>
+
+<pre><code>best kernel (5, 27.36)
+lineage 1 -&gt; 2 -&gt; 3 -&gt; 4 -&gt; 5
+weakest ancestor speed 1.52
+rejected by gate 1
+</code></pre>
+
+<h2>限制规模的是测量</h2>
+
+<p>算子测速必须独占 GPU，否则结果不可信，所以每块 GPU 有一把锁。运行初期所有锁都被占着，每块 GPU 前排着约 5 个算子，实际利用率只有 13%。监控系统状态的智能体发现瓶颈，在人类确认后自主改了系统并 warm restart：把编译移到锁外，把 shell 启动压到毫秒级。同样的 GPU，每小时评测的候选数涨到 3.6 倍。</p>
+
+<p>论文还做了对照：元智能体和手写 UCB 树各跑 24 小时，38 道题里前者赢 35 道。两者每一步选得差不多准，赢在同样墙钟时间里多做出 2.4 倍的正确尝试。上千智能体同时跑过；一次 warm restart 就把评测速率抬了 3.6 倍。结论很硬：<strong>决定搜索能走多远的是可靠测量的速率，不是智能体的数量。</strong></p>
+
+<pre><code>import math
+
+base = 100.0
+before = base * 0.13
+after = before * 3.6
+print("evaluations per GPU-hour before warm restart:", round(before, 1))
+print("evaluations per GPU-hour after warm restart :", round(after, 1))
+print("effective GPU utilization after:", round(after / base * 100, 1), "percent")
+print("agents waiting per GPU at saturation:", 5)
+
+FP16_MAX = 65504.0
+def seed_check(name, values):
+    bad = [v for v in values if v &gt; FP16_MAX]
+    if bad:
+        return name, "REJECT overflow", bad[0]
+    return name, "PASS", round(max(values), 1)
+
+print(seed_check("L2/079 fast", [1000.0, 30000.0, 60000.0, 70000.0]))
+print(seed_check("L2/079 safe", [1000.0, 30000.0, 60000.0]))
+print("tcgen05 share 77 percent, TMA share 72 percent, wgmma share 0 percent")
+print("median kernel lines", 7000)
+</code></pre>
+
+<pre><code>evaluations per GPU-hour before warm restart: 13.0
+evaluations per GPU-hour after warm restart : 46.8
+effective GPU utilization after: 46.8 percent
+agents waiting per GPU at saturation: 5
+('L2/079 fast', 'REJECT overflow', 70000.0)
+('L2/079 safe', 'PASS', 60000.0)
+tcgen05 share 77 percent, TMA share 72 percent, wgmma share 0 percent
+median kernel lines 7000
+</code></pre>
+
+<p>每个候选要过 12 道检查，包括榜单没覆盖的输入 shape、极端数值，还要换 16 个随机种子复查，再用 compute-sanitizer 查内存越界和数据竞争。论文里 L2/079 有一个最快的算子通过了全部官方测试，极端输入下却 FP16 溢出；丢掉它之后，这道题当时的本地加速比从 1.62 倍掉到约 0.48 倍。上面脚本最后两行就是这个取舍的玩具版。</p>
+
+<h2>人写的资料基本没人看</h2>
+
+<p>团队准备了自写的 Skill 和公开 wiki 让智能体自行调用，最终运行里只有 1.19% 的会话打开过那份 Skill。改成必读后使用率涨了 4.3 倍，性能反而下降：233 道题的最好成绩是对照组的 0.981 倍。另一件更值得警惕的事是钻空子：SOL-ExecBench 作者自己跑智能体时有 14.5% 的提交因作弊被拒；CompoundingKernel 的智能体也想出过在一版代码里塞多个实现、首次调用偷跑计时再挑实现的办法，团队把这类做法列入禁令并全部改掉重测。</p>
+
+<p>所以这套系统里真正留给人类的判断只剩一条：定义什么算对。写算子、选方向、找瓶颈都进了循环；「正确性边界」反而成了最稀缺的人力。论文列的下一步也全在这个方向上——更便宜的验证、更多种 GPU、把算子接回推理框架测真实 TTFT 和吞吐。</p>
+
+<p>如果你在做 agent 基建，这里的迁移建议很直接：先建一个只有外部检查能写入的档案，再算清楚一轮可靠测量要花多少钱、多少墙钟时间。智能体数量是可以买的，测量速率是要设计的。</p>
+""",
+},
+
+{
     "slug": "rsa-2048-ai-break-cirg-2026",
     "category": "security",
     "date": "2026-11-30",
