@@ -50,6 +50,201 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "amazon-ergo-open-weights-2026",
+    "category": "ai",
+    "date": "2026-12-02",
+    "updated": "2026-12-02",
+    "tags": ["Amazon Ergo", "开放权重模型", "Agent 成本", "vLLM 部署"],
+    "title": "Amazon Ergo 开放权重拆解：1.1T MoE、2200 token/s 与每任务 1.41 美元怎么算 | DevTools 博客",
+    "description": "2026-12-02 亚马逊在 re:Invent 放出首个开放权重前沿模型 Ergo：1.1T 总参数、55B 激活、1M 上下文，Bedrock 上 400+ token/s，Trainium3SR Turbo 模式 2200 token/s，价格 $1/$0.03/$3 每百万 token。本文拆开榜单口径、缓存命中率与自托管盈亏线，附可运行成本模型。",
+    "keywords": "Amazon Ergo, Ergo 开源, Ergo 开放权重, 亚马逊首个开源大模型, 1.1T MoE, 55B 激活参数, 2200 token/s, Trainium3SR, Bedrock 价格, Bedrock prompt cache, agent 成本如何计算, 每任务成本, 如何自托管 Amazon Ergo, vLLM 部署 Ergo 教程, SGLang 部署教程, prompt cache 命中率, 缓存输入 0.03 美元, 如何降低 LLM 成本, how to reduce agent cost, how to calculate cost per task, Amazon Ergo tutorial, open weights model 2026, DeepSWE benchmark, AutomationBench-AA, Terminal-Bench 4.0, 自托管盈亏平衡, FP8 显存计算, H200 141GB, 开源模型商用许可, Amazon Ergo Open-Weights License",
+    "h1": "Amazon Ergo 开放权重拆解：1.1T MoE、2200 token/s 与每任务 1.41 美元怎么算",
+    "summary": "re:Invent 2026 上亚马逊把 1.1 万亿参数的 Ergo 权重直接放了出来。榜单第二、价格第一、Turbo 2200 token/s 要分开看；真正决定账单的是输出 token 占比，不是参数量。",
+    "body": """<p>2026 年 12 月 2 日 14:22，量子位发了《刚刚，「云计算一哥」首个开源大模型发布！有美版 DeepSeek 那味儿了》。同一时段 Hacker News 首页挂着亚马逊官方公告，1539 分。发布人 Peter DeSantis 在 re:Invent 2026 现场说，观众早上起床时大概没想到能带着一套新模型权重回家。权重确实放到了 Hugging Face，允许运行、微调、修改和商用，条件是遵守 Amazon Ergo Open-Weights License 与可接受使用政策——这不是 OSI 意义上的开源许可证，上线前法务得看一眼。</p>
+
+<h2>先把三个榜单口径拆开</h2>
+
+<p>官方数字很整齐：1.1T 总参数、每 token 激活 55B、1M 上下文、128K 最大输出，七个编程基准上「美国开放权重模型第一」。把表格展开，位次没那么整齐。DeepSWE 74.2，Kimi K3.1 Pro 77.9；AutomationBench-AA 70.0，Kimi 73.3；Terminal-Bench Science 0.1 只有 21.3，GPT-6 Astra 67.9。Ergo 在 FMR-Bench（亚马逊内部留出集）拿 65.4，Kimi 58.6。</p>
+
+<p>换句话说，「第一」的限定词是美国开放权重，而两个公开榜上压过它的 Kimi 不是美国模型；内部留出集没有外部复现入口。据亚马逊 Frontier Model Research 2026-12-01 的公告，Ergo 在 FMR-Bench 上还以 14.3 分钟、1.41 美元每任务，比 Kimi 快约 50%、便宜约 10%。看到「七个第一」就下单之前，先问一句分母是谁。</p>
+
+<h2>2200 token/s 不是你机器上的数字</h2>
+
+<p>标准模式在 Bedrock 上超过 400 输出 token/s，跑在 Trainium3 上。Turbo 模式再加一颗基于 SRAM 的 Trainium3SR：Trainium3 管 prefill，SRAM 芯片管 decode，两边用高速网络连、同一套软件栈调度。decode 阶段反复读权重，瓶颈是带宽；把热权重放进 SRAM 绕开 HBM 上限，这是硬件分工，不是算法魔法。官方写得清楚：Turbo 是有限预览，定价未公布。</p>
+
+<p>量子位 2026-12-02 的报道还提到 Trainium4 的路线图：FP4 算力 10 倍、带宽 5 倍、容量 2 倍，预计 2027 年。听着很美，但你今天在 vLLM 或 SGLang 上用自己的 H200 跑 Ergo，拿到的是另一条曲线。官方说这两个框架 day one 支持，没承诺 2200。</p>
+
+<h2>1.41 美元里，八成是输出</h2>
+
+<p>价目表是输入 1 美元、缓存输入 0.03 美元、输出 3 美元，每百万 token。缓存输入比新输入便宜 33 倍，看着像大杀器。但这串数字反过来算一下：假设一条 agent trace 有 200 万输入 token、缓存命中 90%、输出 38.5 万，账单正好落在 1.409 美元；其中输出占 82%。把命中率从 90% 拉到 99%，只省 0.175 美元；输出砍掉 20%，省 0.231 美元。该盯的是输出长度，不是缓存命中率。</p>
+
+<pre><code>import math
+
+PRICE_IN, PRICE_CACHED, PRICE_OUT = 1.0, 0.03, 3.0  # USD per 1M tokens
+H200_GB = 141
+
+def bill(inp, cached, out):
+    fresh = inp - cached
+    return (fresh * PRICE_IN + cached * PRICE_CACHED + out * PRICE_OUT) / 1e6
+
+inp, out = 2_000_000, 385_000
+print("2M input + 385K output tokens, price $1 / $0.03 / $3 per MTok")
+for hit in (0, 50, 90, 95, 99):
+    c = bill(inp, inp * hit // 100, out)
+    print("  cache hit %3d%%  -&gt;  $%6.3f  (output share %4.1f%%)"
+          % (hit, c, 100 * out * PRICE_OUT / 1e6 / c))
+
+print()
+print("1.1T total / 55B active weights on H200 141GB:")
+for bits, label in ((16, "BF16"), (8, "FP8"), (4, "FP4")):
+    gb = 1.1e12 * bits / 8 / 1e9
+    n = math.ceil(gb / H200_GB)
+    print("  %-4s %7.0f GB  -&gt;  %2d GPUs (headroom %.0f GB)"
+          % (label, gb, n, n * H200_GB - gb))
+
+print()
+task_cost = bill(inp, inp * 90 // 100, out)
+monthly = 8 * 2.5 * 24 * 30  # 8x H200 rented at $2.5/GPU-hour
+print("8x H200 at $2.5/GPU-hour = $%d/month" % monthly)
+print("break-even at $%.3f/task = %d tasks/month = %d tasks/day"
+      % (task_cost, monthly / task_cost, monthly / task_cost / 30))
+</code></pre>
+
+<pre><code>$ python ergo_bill.py
+2M input + 385K output tokens, price $1 / $0.03 / $3 per MTok
+  cache hit   0%  -&gt;  $ 3.155  (output share 36.6%)
+  cache hit  50%  -&gt;  $ 2.185  (output share 52.9%)
+  cache hit  90%  -&gt;  $ 1.409  (output share 82.0%)
+  cache hit  95%  -&gt;  $ 1.312  (output share 88.0%)
+  cache hit  99%  -&gt;  $ 1.234  (output share 93.6%)
+
+1.1T total / 55B active weights on H200 141GB:
+  BF16    2200 GB  -&gt;  16 GPUs (headroom 56 GB)
+  FP8     1100 GB  -&gt;   8 GPUs (headroom 28 GB)
+  FP4      550 GB  -&gt;   4 GPUs (headroom 14 GB)
+
+8x H200 at $2.5/GPU-hour = $14400/month
+break-even at $1.409/task = 10220 tasks/month = 340 tasks/day
+</code></pre>
+
+<p>还有个容易被定价表藏起来的变量：缓存有效期。Requesty 在 2026-12-01 基于 10 月 24 日至 11 月 22 日的生产 coding traffic 测出，Claude 的 5 分钟 TTL 与 GPT 的 30 分钟 TTL 在读写倍数完全相同的情况下，5 到 30 分钟暂停造成的账单损失分别是 15.2% 和 0.8%。Ergo 公告没写缓存 TTL；如果走 Bedrock 的 prompt cache，这个参数要自己在压测里量，不能从 0.03 美元推出来。</p>
+
+<h2>什么时候该自己托管</h2>
+
+<p>1.1T 参数按 BF16 存是 2200 GB，H200 单卡 141 GB，16 张卡刚好装下权重；FP8 是 1100 GB，8 张卡只剩 28 GB 余量，1M 上下文的 KV cache 往哪放得自己算。按每卡时 2.5 美元租 8 张 H200，一个月 14400 美元；按 1.409 美元每任务，要跑 10220 个任务、每天 340 个才打平。多数团队拿开放权重不是为了省这笔钱，是为了议价、定制和审计。想清楚这一点，比纠结「开源还是闭源」有用。</p>
+
+<h2>上线前的四条</h2>
+
+<ul>
+<li>把 agent trace 的输入、缓存命中、输出分别打点，别只看总 token 数。</li>
+<li>在 FMR-Bench 这类内部榜之外，用自己的 held-out 任务复测 DeepSWE 与 AutomationBench 两个口径。</li>
+<li>Bedrock 上先量缓存 TTL 和 miss 后的 rewrite 成本，再决定要不要做 keep-alive。</li>
+<li>自托管先用 FP8 算容量，KV cache 单独留卡，别把 8 卡当成「刚好够」。</li>
+</ul>
+
+<p>权重开放给了你选择权，账单仍然按 token 收。把这两件事分开算，才不会被 2200 token/s 带着跑。</p>
+""",
+},
+{
+    "slug": "ty-1.0-python-type-checker-2026",
+    "category": "tooling",
+    "date": "2026-12-02",
+    "updated": "2026-12-02",
+    "tags": ["ty 1.0", "Python 类型检查", "mypy 迁移", "CI 闸门"],
+    "title": "ty 1.0 迁移复盘：OpenAI 默认类型检查器快 24 倍，老项目怎么安全接 | DevTools 博客",
+    "description": "Astral 2026-12-01 发布 ty 1.0：OpenAI 默认类型检查器，内部迁移中位提速 24 倍、峰值内存降 73%。本文拆开三组官方数字的口径，在本机以 23 文件仓库对 mypy 2.4.1 实测 0.080s 对 1.145s，并给出基线文件的正确迁移顺序与双向类型推断实例。",
+    "keywords": "ty 1.0, Python 类型检查器, OpenAI 默认类型检查器, mypy 替代, ty vs mypy, ty vs Pyright, Pyrefly, 如何迁移 mypy 到 ty, ty baseline 教程, ty check --update-baseline, ty check --add-ignore, uv tool install ty, Python 静态类型检查加速, 如何降低类型检查时间, PEP 723 脚本类型检查, 双向类型推断, TypedDict key 检查, Python language server, CI 类型检查闸门, reduce type checking latency, Python type checker performance, ty 1.0 tutorial, type checking migration step by step, mypy strict 迁移, 误报 漏报 conformance suite, ty.toml 配置, strict-generic-narrowing, unsound-return",
+    "h1": "ty 1.0 迁移复盘：OpenAI 默认类型检查器快 24 倍，老项目怎么安全接",
+    "summary": "24 倍是 OpenAI 内部的中位提速，不是你仓库的承诺。我在本机量到 14.3 倍，同时发现 ty 报的诊断数比 mypy 多一倍多——速度能复核，严格度不能靠速度抵消。",
+    "body": """<p>12 月 1 日，Astral 把 ty 推到 1.0，同时宣布它已经是 OpenAI 默认的类型检查器，覆盖数百万行关键 Python。官方给出的迁移数字是中位数 24 倍提速、峰值内存下降 73%。当天 Hacker News 首页 616 分。这类数字最容易被读成「换上去就快 24 倍」——先把它放回测量语境。</p>
+
+<h2>三个数字，三个口径</h2>
+
+<p>Astral 的 24 倍是 OpenAI 内部迁移的中位加速比，不是跨项目基准。公开基准里，ty 在 18 个生态项目中 16 个最快，几何平均比 Pyrefly 快 1.46 倍、比 Zuban 快 3.56 倍；编辑器场景 17 个项目里 14 个最快，比 Pyrefly 快 7.73 倍。第三个数字是正确性代理：Python typing conformance suite 上，ty 1.0 误报 14、漏报 13，Beta 版是 224 和 405，mypy 是 190 和 109。</p>
+
+<p>误报降一个数量级很亮眼，但漏报 13 意味着仍有场景它不报错。类型检查器不是证明器，换个引擎不会把不变量凭空补出来。</p>
+
+<h2>我这台机器上的 14 倍</h2>
+
+<p>拿 D:/workspace/dev-tools/src 的 23 个 Python 文件跑对照：ty 1.0.0 三次中位数 0.080 秒，mypy 2.4.1 关闭增量是 1.145 秒，约 14.3 倍。这里有个诚实的注脚：ty 报了 17 条 diagnostics，mypy 报了 7 errors in 1 file。两者规则集不同，快的那个不等于更严的那个。别拿速度差直接推导「可以关掉 mypy」。</p>
+
+<h2>双向推断真能抓到什么</h2>
+
+<p>ty 1.0 的新 generics solver 和双向推断不是纸上特性。下面这段代码把字典字面量塞进 list[Runner]，再传给 sorted 的 lambda；ty 会把 Runner 一路带进 key，发现键名拼错。</p>
+
+<pre><code>from typing import TypedDict
+
+
+class Runner(TypedDict):
+    name: str
+    seconds: float
+
+
+def podium(runners: list[Runner]) -&gt; list[Runner]:
+    ranked = sorted(
+        [*runners, {"name": "Ada", "seconds": 53.2}],
+        key=lambda runner: runner["second"],
+    )
+    return ranked[:3]
+</code></pre>
+
+<pre><code>$ ty check podium.py
+error[invalid-typed-dict-key]: Unknown key "second" for TypedDict `Runner`
+  --&gt; podium.py:12:35
+   |
+12 |         key=lambda runner: runner["second"],
+   |                            ------ ^^^^^^^^ Did you mean "seconds"?
+   |                            |
+   |                            TypedDict `Runner`
+help: Replace with "seconds"
+   |
+11 |         [*runners, {"name": "Ada", "seconds": 53.2}],
+   -         key=lambda runner: runner["second"],
+12 +         key=lambda runner: runner["seconds"],
+13 |     )
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+Found 1 diagnostic
+</code></pre>
+
+<p>按 Astral 的说法，八款检查器里只有 ty 同时做到「报出拼错键、改正后不再报错」。我本地复现了前半句。这一步值得放进你的 CI 样本集，因为它考的是上下文传播，不是简单查字段。</p>
+
+<h2>老项目迁移：先建基线，再谈严格</h2>
+
+<p>真正会咬人的是第一跑。在 ty.toml 里写 baseline = "ty-baseline.json" 之后，如果文件还不存在，ty check 会把「基线文件读不到」本身报成一条 invalid-baseline 诊断，CI 直接红。正确顺序是先 ty check --update-baseline 生成文件并提交，再让 CI 跑普通 check。之后新增错误会被单独报出来，老错误留在基线里；确认新错误也修完后，再更新一次基线。下面这段输出里的绝对路径已省略。</p>
+
+<pre><code>$ ty check invoice.py
+error[invalid-baseline]: Failed to read baseline `ty-baseline.json`
+error[invalid-explicit-return]: Return type does not match returned value
+Found 2 diagnostics
+
+$ ty check --update-baseline invoice.py
+Updated baseline `ty-baseline.json` with 1 diagnostic.
+
+$ ty check invoice.py
+All checks passed!
+
+$ ty check invoice.py
+error[invalid-explicit-return]: Return type does not match returned value
+ --> invoice.py:6:12
+Found 1 diagnostic
+
+$ ty check --update-baseline invoice.py
+Updated baseline `ty-baseline.json` with 2 diagnostics.
+</code></pre>
+
+<p>另一种做法是 ty check --add-ignore，一次给所有现存诊断加抑制注释。改动面更大，但每个忽略点都留在代码里，适合老错误数量不多、想逐个去重的情况。基线适合「先上车、后清理」。</p>
+
+<h2>什么时候先别切</h2>
+
+<p>三个场景我会先按兵不动：一是靠 mypy strict 兜住关键不变量的库，等影子检查跑两周再看；二是大量 PEP 723 单文件脚本的项目，ty 的 uv 集成还在 preview，配置是 project-manager.script = "uv"；三是需要严格泛型收窄的泛型代码，默认放宽了 isinstance 之后的元素类型，得主动开 strict-generic-narrowing。反过来，如果已经在用 Ruff 和 uv，换 ty 的边际成本很低，试试不吃亏。</p>
+
+<p>24 倍是别人的中位线；你自己的仓库，跑三条命令就有答案。</p>
+""",
+},
+
+{
     "slug": "pq-lattice-lean-385-theorems-2026",
     "category": "security",
     "date": "2026-12-01",

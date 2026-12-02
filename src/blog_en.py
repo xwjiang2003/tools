@@ -6,6 +6,201 @@
 """
 
 ARTICLES_EN = {
+"amazon-ergo-open-weights-2026": {
+    "slug": "amazon-ergo-open-weights-2026",
+    "category": "ai",
+    "date": "2026-12-02",
+    "updated": "2026-12-02",
+    "tags": ["Amazon Ergo", "open weights", "agent cost", "vLLM"],
+    "title": "Amazon Ergo Open Weights: 1.1T MoE, 2200 Tokens per Second, and the 1.41 Dollar Task | DevTools Blog",
+    "description": "At re:Invent 2026 Amazon released Ergo, its first frontier open-weights model: 1.1T total parameters, 55B active, 1M context, 400+ tokens per second on Bedrock, and 2200 tokens per second in Trainium3SR Turbo mode. Pricing is $1 input, $0.03 cached input, $3 output per million tokens. This article separates benchmark scopes, cache sensitivity, and the self-hosting break-even point, with a runnable cost model.",
+    "keywords": "Amazon Ergo, Ergo open weights, Amazon first open model, 1.1T MoE, 55B active parameters, 2200 tokens per second, Trainium3SR, Bedrock pricing, Bedrock prompt cache, how to calculate agent cost, cost per task, how to self-host Amazon Ergo, vLLM deployment tutorial, SGLang deployment, prompt cache hit rate, cached input 0.03 dollars, how to reduce LLM cost, how to reduce agent cost, Amazon Ergo tutorial, open weights model 2026, DeepSWE benchmark, AutomationBench-AA, Terminal-Bench 4.0, self-hosting break-even, FP8 memory calculation, H200 141GB, commercial open weights license, Amazon Ergo Open-Weights License",
+    "h1": "Amazon Ergo Open Weights: 1.1T MoE, 2200 Tokens per Second, and the 1.41 Dollar Task",
+    "summary": "Amazon put a 1.1-trillion-parameter model into weights at re:Invent 2026. Second place on two leaderboards, first on price, and 2200 tokens per second in Turbo mode are three separate claims. The bill is driven by output tokens, not parameter count.",
+    "body": """<p>At 14:22 on 2026-12-02, QbitAI published its report on Amazon Web Services releasing its first open-weights frontier model. At the same time the official Amazon announcement sat on the Hacker News front page with 1539 points. Peter DeSantis told the re:Invent 2026 audience that they probably did not expect to leave the morning with a new set of model weights. The weights are on Hugging Face, and the license allows running, fine-tuning, modifying, and shipping commercial products, subject to the acceptable use policy. This is not an OSI-approved open-source license, so legal should read it before deployment.</p>
+
+<h2>Three benchmark claims, three denominators</h2>
+
+<p>The headline numbers are tidy: 1.1T total parameters, 55B active per token, a 1M context window, 128K maximum output, and first among US open-weights models on seven coding benchmarks. Expand the tables and the ranking is less tidy. DeepSWE: 74.2 for Ergo against 77.9 for Kimi K3.1 Pro. AutomationBench-AA: 70.0 against 73.3. Terminal-Bench Science 0.1 is only 21.3, while GPT-6 Astra reaches 67.9. On FMR-Bench, an internal Amazon held-out set, Ergo scores 65.4 and Kimi 58.6.</p>
+
+<p>The qualifier is US open-weights. Kimi, which beats Ergo on two public benchmarks, is not a US model, and the internal held-out set has no external reproduction path. According to the Amazon Frontier Model Research announcement dated 2026-12-01, Ergo also averages 14.3 minutes and 1.41 dollars per task on AI SWE, about 50 percent faster and 10 percent cheaper than Kimi K3.1 Pro. Before ordering on the strength of seven firsts, ask what the denominator was.</p>
+
+<h2>2200 tokens per second is not your machine</h2>
+
+<p>Standard mode exceeds 400 output tokens per second on Bedrock, served on Trainium3. Turbo mode adds an SRAM-based Trainium3SR chip: Trainium3 handles prefill, the SRAM chip takes decode, and a fast link connects them under one software stack. Decode rereads weights constantly, so bandwidth is the constraint; keeping hot weights in SRAM sidesteps the HBM ceiling. That is hardware division of labor, not an algorithmic trick. Amazon states plainly that Turbo is a limited preview with pricing to be announced later.</p>
+
+<p>QbitAI also reported the Trainium4 roadmap on 2026-12-02: 10x FP4 compute, 5x bandwidth, 2x memory capacity, expected in 2027. Fine. Today, if you run Ergo on your own H200s through vLLM or SGLang, you get a different curve. Both frameworks are supported from day one; 2200 tokens per second was never promised there.</p>
+
+<h2>Eighty-two percent of the 1.41 dollars is output</h2>
+
+<p>The price card reads 1 dollar input, 0.03 dollars cached input, and 3 dollars output per million tokens. Cached input is 33 times cheaper than fresh input, which looks like a weapon. Run the numbers backwards: an agent trace with 2 million input tokens, 90 percent cache hits, and 385,000 output tokens lands at 1.409 dollars, with output taking 82 percent of the bill. Moving cache hits from 90 to 99 percent saves 0.175 dollars. Cutting output by 20 percent saves 0.231 dollars. Watch output length, not the cache ratio.</p>
+
+<pre><code>import math
+
+PRICE_IN, PRICE_CACHED, PRICE_OUT = 1.0, 0.03, 3.0  # USD per 1M tokens
+H200_GB = 141
+
+def bill(inp, cached, out):
+    fresh = inp - cached
+    return (fresh * PRICE_IN + cached * PRICE_CACHED + out * PRICE_OUT) / 1e6
+
+inp, out = 2_000_000, 385_000
+print("2M input + 385K output tokens, price $1 / $0.03 / $3 per MTok")
+for hit in (0, 50, 90, 95, 99):
+    c = bill(inp, inp * hit // 100, out)
+    print("  cache hit %3d%%  -&gt;  $%6.3f  (output share %4.1f%%)"
+          % (hit, c, 100 * out * PRICE_OUT / 1e6 / c))
+
+print()
+print("1.1T total / 55B active weights on H200 141GB:")
+for bits, label in ((16, "BF16"), (8, "FP8"), (4, "FP4")):
+    gb = 1.1e12 * bits / 8 / 1e9
+    n = math.ceil(gb / H200_GB)
+    print("  %-4s %7.0f GB  -&gt;  %2d GPUs (headroom %.0f GB)"
+          % (label, gb, n, n * H200_GB - gb))
+
+print()
+task_cost = bill(inp, inp * 90 // 100, out)
+monthly = 8 * 2.5 * 24 * 30  # 8x H200 rented at $2.5/GPU-hour
+print("8x H200 at $2.5/GPU-hour = $%d/month" % monthly)
+print("break-even at $%.3f/task = %d tasks/month = %d tasks/day"
+      % (task_cost, monthly / task_cost, monthly / task_cost / 30))
+</code></pre>
+
+<pre><code>$ python ergo_bill.py
+2M input + 385K output tokens, price $1 / $0.03 / $3 per MTok
+  cache hit   0%  -&gt;  $ 3.155  (output share 36.6%)
+  cache hit  50%  -&gt;  $ 2.185  (output share 52.9%)
+  cache hit  90%  -&gt;  $ 1.409  (output share 82.0%)
+  cache hit  95%  -&gt;  $ 1.312  (output share 88.0%)
+  cache hit  99%  -&gt;  $ 1.234  (output share 93.6%)
+
+1.1T total / 55B active weights on H200 141GB:
+  BF16    2200 GB  -&gt;  16 GPUs (headroom 56 GB)
+  FP8     1100 GB  -&gt;   8 GPUs (headroom 28 GB)
+  FP4      550 GB  -&gt;   4 GPUs (headroom 14 GB)
+
+8x H200 at $2.5/GPU-hour = $14400/month
+break-even at $1.409/task = 10220 tasks/month = 340 tasks/day
+</code></pre>
+
+<p>One variable hides in the pricing table: cache lifetime. Requesty measured production coding traffic from 2026-10-24 to 11-22 and reported that with identical read and write multipliers, Claude 5-minute TTL and GPT 30-minute TTL lose 15.2 percent and 0.8 percent of the bill respectively to pauses between 5 and 30 minutes. The Ergo announcement does not state a cache TTL. If you use Bedrock prompt caching, measure it under load instead of inferring it from the 0.03 dollar line.</p>
+
+<h2>When self-hosting actually pays</h2>
+
+<p>At BF16, 1.1T parameters take 2200 GB; a 141 GB H200 means 16 cards just for weights. FP8 is 1100 GB, leaving 28 GB of headroom across 8 cards, so the KV cache for a 1M context needs its own budget. Renting 8 H200s at 2.5 dollars per GPU-hour costs 14,400 dollars a month. At 1.409 dollars per task, break-even is 10,220 tasks a month, or 340 a day. Most teams want open weights for leverage, customization, and auditability, not to save that bill. Settling that question first is more useful than arguing open versus closed.</p>
+
+<h2>Four checks before production</h2>
+
+<ul>
+<li>Instrument input, cache hits, and output separately in every agent trace; total tokens hide the driver.</li>
+<li>Retest DeepSWE and AutomationBench on your own held-out tasks, beyond the internal FMR-Bench claim.</li>
+<li>Measure cache TTL and the rewrite cost after a miss on Bedrock before adding keep-alive pings.</li>
+<li>Budget KV cache on separate cards when self-hosting; eight cards are not simply enough.</li>
+</ul>
+
+<p>Open weights give you a choice. The bill is still metered by token. Keep those two facts apart and the 2200-token number will not drag you along.</p>
+""",
+},
+"ty-1.0-python-type-checker-2026": {
+    "slug": "ty-1.0-python-type-checker-2026",
+    "category": "tooling",
+    "date": "2026-12-02",
+    "updated": "2026-12-02",
+    "tags": ["ty 1.0", "Python type checking", "mypy migration", "CI gate"],
+    "title": "ty 1.0 Migration Notes: 24x Faster at OpenAI, and How to Adopt It Safely | DevTools Blog",
+    "description": "Astral released ty 1.0 on 2026-12-01: the default type checker at OpenAI, with a median 24x speedup and 73 percent lower peak memory during internal migration. This article separates three official measurement scopes, benchmarks ty 1.0.0 against mypy 2.4.1 on a 23-file repository at 0.080s versus 1.145s, and walks through the correct baseline-first migration order.",
+    "keywords": "ty 1.0, Python type checker, default type checker at OpenAI, mypy alternative, ty vs mypy, ty vs Pyright, Pyrefly, how to migrate mypy to ty, ty baseline tutorial, ty check --update-baseline, ty check --add-ignore, uv tool install ty, faster Python type checking, how to reduce type checking time, PEP 723 script type checking, bidirectional type inference, TypedDict key check, Python language server, CI type checking gate, reduce type checking latency, Python type checker performance, ty 1.0 tutorial, type checker migration step by step, mypy strict migration, false positives conformance suite, ty.toml configuration, strict-generic-narrowing, unsound-return",
+    "h1": "ty 1.0 Migration Notes: 24x Faster at OpenAI, and How to Adopt It Safely",
+    "summary": "The 24x figure is a median from an internal OpenAI migration, not a promise for your repository. On this machine the ratio was 14.3x, while ty reported more than twice as many diagnostics as mypy. Speed can be verified; strictness cannot be inferred from speed.",
+    "body": """<p>On December 1 Astral shipped ty 1.0 and said it is now the default type checker at OpenAI, covering millions of lines of critical Python. The migration numbers are a median 24x speedup and 73 percent lower peak memory. The story drew 616 points on the Hacker News front page that day. Numbers like these are easily read as swap it in and get 24x. Put them back into their measurement context first.</p>
+
+<h2>Three numbers, three scopes</h2>
+
+<p>The 24x is a median from OpenAI internal migration, not a cross-project benchmark. In the public benchmarks, ty is fastest on 16 of 18 ecosystem projects, 1.46 times faster than Pyrefly and 3.56 times faster than Zuban by geometric mean. In the editor benchmarks it is fastest on 14 of 17 projects, 7.73 times faster than Pyrefly. The third number is a correctness proxy: on the Python typing conformance suite, ty 1.0 records 14 false positives and 13 false negatives, versus 224 and 405 at the Beta release, and 190 and 109 for mypy.</p>
+
+<p>Dropping false positives by an order of magnitude is impressive. Thirteen false negatives still mean there are cases where it says nothing. A type checker is not a proof assistant, and swapping engines does not conjure invariants into existence.</p>
+
+<h2>14x on this machine</h2>
+
+<p>Against the 23 Python files in D:/workspace/dev-tools/src, ty 1.0.0 took a median 0.080 seconds over three runs. mypy 2.4.1 with incremental checking disabled took 1.145 seconds, a ratio of about 14.3. An honest footnote: ty reported 17 diagnostics, while mypy reported 7 errors in 1 file. The rule sets differ, so the faster tool is not automatically the stricter one. Do not derive we can turn mypy off from a timing ratio.</p>
+
+<h2>What bidirectional inference actually catches</h2>
+
+<p>The new generics solver and bidirectional inference in ty 1.0 are not paper features. The code below puts a dict literal into a list[Runner] and passes it to a sorted lambda. ty carries Runner into the key function and spots the misspelled field.</p>
+
+<pre><code>from typing import TypedDict
+
+
+class Runner(TypedDict):
+    name: str
+    seconds: float
+
+
+def podium(runners: list[Runner]) -&gt; list[Runner]:
+    ranked = sorted(
+        [*runners, {"name": "Ada", "seconds": 53.2}],
+        key=lambda runner: runner["second"],
+    )
+    return ranked[:3]
+</code></pre>
+
+<pre><code>$ ty check podium.py
+error[invalid-typed-dict-key]: Unknown key "second" for TypedDict `Runner`
+  --&gt; podium.py:12:35
+   |
+12 |         key=lambda runner: runner["second"],
+   |                            ------ ^^^^^^^^ Did you mean "seconds"?
+   |                            |
+   |                            TypedDict `Runner`
+help: Replace with "seconds"
+   |
+11 |         [*runners, {"name": "Ada", "seconds": 53.2}],
+   -         key=lambda runner: runner["second"],
+12 +         key=lambda runner: runner["seconds"],
+13 |     )
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+Found 1 diagnostic
+</code></pre>
+
+<p>Astral says that of eight checkers tested, only ty both reported the bad key and accepted the function after the fix. I reproduced the first half locally. This is worth adding to your CI sample set because it tests context propagation, not just field lookup.</p>
+
+<h2>Migrating an old repository: baseline first, strictness later</h2>
+
+<p>The first run is what bites you. After setting baseline = "ty-baseline.json" in ty.toml, if that file does not exist yet, ty check reports the missing baseline itself as an invalid-baseline diagnostic and CI goes red. The correct order is to run ty check --update-baseline once, commit the generated file, and only then let CI run a plain check. New errors surface individually while old ones stay in the baseline. After fixing the new errors, update the baseline again. Absolute paths are omitted in the transcript below.</p>
+
+<pre><code>$ ty check invoice.py
+error[invalid-baseline]: Failed to read baseline `ty-baseline.json`
+error[invalid-explicit-return]: Return type does not match returned value
+Found 2 diagnostics
+
+$ ty check --update-baseline invoice.py
+Updated baseline `ty-baseline.json` with 1 diagnostic.
+
+$ ty check invoice.py
+All checks passed!
+
+$ ty check invoice.py
+error[invalid-explicit-return]: Return type does not match returned value
+ --> invoice.py:6:12
+Found 1 diagnostic
+
+$ ty check --update-baseline invoice.py
+Updated baseline `ty-baseline.json` with 2 diagnostics.
+</code></pre>
+
+<p>The alternative is ty check --add-ignore, which inserts suppression comments for every existing diagnostic in one pass. It touches more code, but each ignored site stays visible, which suits a small backlog you want to eliminate one by one. Baselines suit get on board first, clean up later.</p>
+
+<h2>When to wait</h2>
+
+<p>Three cases would make me hold off. First, libraries relying on mypy strict to hold critical invariants: run ty in shadow mode for two weeks. Second, projects with many PEP 723 single-file scripts: the uv integration is still in preview, configured with project-manager.script = "uv". Third, generic code that needs strict narrowing: the default relaxes element types after isinstance, so enable strict-generic-narrowing explicitly. On the other hand, if you already use Ruff and uv, the marginal cost of trying ty is low.</p>
+
+<p>The 24x is somebody else's median. Your own repository has an answer after three commands.</p>
+""",
+},
+
 "pq-lattice-lean-385-theorems-2026": {
     "slug": "pq-lattice-lean-385-theorems-2026",
     "category": "security",
