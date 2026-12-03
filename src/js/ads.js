@@ -115,9 +115,23 @@
     container.appendChild(script);
   }
 
+  // Pages that must stay ad-free. Ads only earn on the tool pages and the blog,
+  // where the reader is already scrolling. The home page, the legal page, the Go
+  // course and the evergreen calendar / week-number content pages stay clean.
+  var NO_AD_PAGES = { home: 1, privacy: 1 };
+  var NO_AD_PREFIXES = ['go-course', 'calendar-', 'weeks-', 'days-', 'year-'];
+
+  function adsAllowed(page) {
+    if (NO_AD_PAGES[page]) return false;
+    for (var i = 0; i < NO_AD_PREFIXES.length; i += 1) {
+      if (page.indexOf(NO_AD_PREFIXES[i]) === 0) return false;
+    }
+    return true;
+  }
+
   function init() {
     var page = document.documentElement.getAttribute('data-page') || '';
-    if (page === 'home' || page === 'privacy' || page.indexOf('go-course') === 0) return;
+    if (!adsAllowed(page)) return;
 
     var top = document.getElementById('adTop');
     if (top) {
