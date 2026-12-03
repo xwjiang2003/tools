@@ -101,6 +101,15 @@ SNIP_SLUG = 'snippets'
 # 不用再改代码；换域名/换平台要删除时，也只要从这里删掉即可。
 ROOT_FILES = ROOT / 'root_files'
 
+# 全站共用的社交分享封面图（1200×630，放 root_files/ 由构建发布到站点根）。
+#
+# 起因：Ahrefs 2026-12-02 审计里 "Open Graph tags incomplete" 1,055 个 URL、
+# "X (Twitter) card missing" 1,057 个 —— 根因是模板只有 og:title/description/
+# type/url/site_name，从来没有 og:image，也没有任何 twitter:* 标签。一张图 +
+# 五行 meta 就能把这两千多条警告清零，所以图做成站点级常量而不是逐页生成。
+# og:image 必须是绝对 URL，社交平台不会去猜相对路径。
+OG_IMAGE = f'https://{CUSTOM_DOMAIN}/og-cover.jpg'
+
 # 第三方 CDN 资源自托管。
 #
 # 起因（2026-10-10 实测）：cdnjs.cloudflare.com 对 Baiduspider UA 会确定性返回 403
@@ -1602,6 +1611,7 @@ def apply_common(page, lang, slug, path, title, description, keywords, body, seo
     page = page.replace('{{DESCRIPTION}}', esc(description))
     page = page.replace('{{KEYWORDS}}', esc(keywords))
     page = page.replace('{{CANONICAL}}', canonical_url(lang, path))
+    page = page.replace('{{OG_IMAGE}}', OG_IMAGE)
     # mono=True：单语言页，不生成 hreflang 备用链接、语言切换器与浏览器语言自动跳转；
     # langs 限定该页可用的语言列表（默认全站语言）；课程板块传 COURSE_LANGS（仅 zh/en）。
     # index_langs：hreflang 集群里只保留进索引的语种（见 INDEX_LANGS 注释）；

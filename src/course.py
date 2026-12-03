@@ -532,9 +532,9 @@ def course_index_jsonld(url, lang='zh'):
 
 
 def lesson_jsonld(m, url, lang='zh'):
-    """课程页 TechArticle 结构化数据。"""
+    """课程页 Article 结构化数据（类型选择理由见 blog.py 的 article_jsonld）。"""
     return {
-        '@type': 'TechArticle',
+        '@type': 'Article',
         'headline': m['h1'],
         'description': m['description'],
         'url': url,

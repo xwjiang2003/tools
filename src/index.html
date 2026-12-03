@@ -21,6 +21,17 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{CANONICAL}}">
 <meta property="og:site_name" content="DevTools">
+<!-- 社交分享封面：全站共用一张 1200×630 图（构建时发布到站点根 /og-cover.jpg）。
+     绝对 URL 是硬要求；宽高显式声明能让部分平台在图片加载前就排好版面。
+     Twitter/X 不复用 og:* 的兜底逻辑，必须单独写一遍 twitter:*。 -->
+<meta property="og:image" content="{{OG_IMAGE}}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="DevTools — developer tools that never see your data">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{TITLE}}">
+<meta name="twitter:description" content="{{DESCRIPTION}}">
+<meta name="twitter:image" content="{{OG_IMAGE}}">
 <meta name="theme-color" content="#4a90d9">
 <!-- 图标：绝对路径（页面分布在 /、/en/、/blog/<slug>/ 多层，相对路径要逐层算）。
      ICO 与 SVG 都声明 —— 老浏览器只认 /favicon.ico，现代浏览器优先用矢量版，

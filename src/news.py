@@ -168,10 +168,9 @@ SOURCES = [
         'desc': 'Joho no Todai publishes technology news and analysis on operating '
                 'systems, computer hardware, semiconductors, open-source software, '
                 'AI and security, with links to primary sources.',
-        'note': 'A one-person Japanese newsroom posting several English explainers a day, '
-                'each traced to primary sources — the deepest source here for OS kernel, '
-                'chip and security stories. Expect occasional typos and a strong Japan '
-                'focus; gadget launches and funding news are not its beat.',
+        # 发布方明确要求：页面上只保留上面那段中性描述，不加编辑点评。
+        # 2026-12-03 Toru Misaki 来信要求删掉以 "A one-person Japanese newsroom" 开头的
+        # 第二段；来源方的表述权优先于本页「策展点评」的常规做法，故此处不设 note。
         'home': 'https://joho-todai.com/en/', 'url': 'https://joho-todai.com/en/rss/',
     },
 ]

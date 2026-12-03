@@ -9990,9 +9990,16 @@ def render_article(lang, a, base):
 
 
 def article_jsonld(a, url, lang):
-    """文章页的 TechArticle 结构化数据。"""
+    """文章页的 Article 结构化数据。
+
+    类型用通用 `Article` 而不是更贴切的 `TechArticle`：Ahrefs 2026-12-02 审计把
+    624 个页面报成 "Article page missing Article schema"，原因就是它的检查器只认
+    Article 及其 NewsArticle/BlogPosting 分支，不认 TechArticle（schema.org 的子类型，
+    但 Google 富媒体结果同样只列这三个）。headline/datePublished/author 等字段一个不少，
+    换成通用类型只是让机器读得出来，语义上没有损失。
+    """
     return {
-        '@type': 'TechArticle',
+        '@type': 'Article',
         'headline': a['h1'],
         'description': a['summary'],
         'url': url,
