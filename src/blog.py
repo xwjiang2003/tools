@@ -50,6 +50,303 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "perplexity-bedrock-agent-attack-2026",
+    "category": "security",
+    "date": "2026-12-03",
+    "updated": "2026-12-03",
+    "tags": ["Perplexity", "Bedrock 凭证", "Agent 安全", "SSRF 防御"],
+    "title": "13 分钟 4.8 万次请求：Perplexity 遭遇的 Bedrock 凭证猎杀怎么防 | DevTools 博客",
+    "description": "Perplexity 2026-12-02 披露：自主 AI 智能体用 Cairn 框架连续攻击两周，峰值 13 分钟约 4.8 万次请求，目标直指 Amazon Bedrock 前沿模型凭证。本文复盘 277 个自动任务、40+ 一次性账号与 290 个代理，给出 connection-time SSRF 校验和 agent 审计钩子的可运行代码。",
+    "keywords": "Perplexity 攻击, Perplexity AI 智能体攻击, Bedrock 凭证泄露, Amazon Bedrock 凭证如何防盗, 自主 AI 智能体攻击如何防御, AI agent 安全, Cairn 攻击框架, 13 分钟 48000 请求, SSRF 如何修复, SSRF 绕过 169.254.169.254, DNS rebinding 如何检测, 十进制 IP SSRF 绕过, 一次性账号 速率限制绕过, agent harness 安全, agent harness eBPF, connection-time URL validation, 如何自查云凭证是否泄露, 如何删除 git 历史密钥, Bedrock 最小权限, perplexity agent attack tutorial, how to prevent Bedrock credential theft, autonomous AI agent attack defense, SSRF fix step-by-step, how to detect DNS rebinding, cloud credential audit how to, agent sandbox audit hook, eBPF for AI agents, 2026 AI security incident",
+    "h1": "13 分钟 4.8 万次请求：Perplexity 遭遇的 Bedrock 凭证猎杀怎么防",
+    "summary": "一个 prompt 长出 277 个任务，40 多个一次性账号和约 290 个代理轮着上。Perplexity 这次没被攻破，靠的不是花哨的 AI 对战 AI，而是连接时刻的 URL 校验和老老实实的授权检查。",
+    "body": """<p>先做一道算术题：48000 次请求除以 13 分钟，平均每秒 61.5 次；有报道说峰值超过 200 rps。这个量级还不够把一家搜索公司打穿，但它足够说明一件事——攻击者不再需要雇人守着键盘。据 Perplexity 官方复盘（2026-12-02）和 CEO Aravind Srinivas 同日帖文，一个自主智能体在 10 月底到 11 月初连续刺探两周，唯一目标是拿到能调用前沿模型的 Amazon Bedrock 凭证。新智元在 12 月 3 日 01:53 转述了这件事；同一天 Hacker News 首页还有一篇 191 分的《Agent harnesses need their eBPF》（12 月 1 日），两边说的是同一件事的两面。</p>
+
+<h2>Perplexity 攻击复盘：277 个任务不是 277 个人</h2>
+
+<p>官方把时间线写得很清楚：10 月 24 日至 28 日建一次性账号做低量侦察；11 月 2 日开始高速 SSRF 和 API 路径扫描，当天触发告警；11 月 3 日启动专门监控并加封禁；11 月 4 日发现攻击者暴露的服务器，通知另外两家受害公司；11 月 5 日主动响应收尾，最后一批账号在 11 月 6 日注册， probing 到 11 月 8 日停。</p>
+
+<p>真正改变威胁模型的是工作量。攻击者使用开源 agent harness Cairn，在一个被恢复出来的工作区里，人类只给了第一条指令，智能体随后 19.5 小时自己生成了 276 个任务，最多 14 个并行，平均每个任务约 11 分钟。它扫了约 28000 条候选 REST 路径、3681 次对象存储文件名猜测；速率限制一触发就换新账号，全程用了 40 多个一次性账号和约 290 个住宅/云代理。单个账号看不出全貌，这是它绕开传统阈值的关键。</p>
+
+<table><thead><tr><th>指标</th><th>数字</th><th>对防御的含义</th></tr></thead><tbody><tr><td>峰值请求</td><td>13 分钟约 4.8 万次</td><td>按账号计数会漏，按来源 IP 和回调主机关联才看得见</td></tr><tr><td>自动任务</td><td>1 条指令变 277 条，14 并行</td><td>人类响应速度不再是上限</td></tr><tr><td>身份与代理</td><td>40+ 账号，约 290 个代理</td><td>封单账号等于没封</td></tr><tr><td>暴露服务器</td><td>207 个开放端口，1 万余个文件</td><td>一次失误把整个战役台账交给了防守方</td></tr></tbody></table>
+
+<p>Perplexity 用自家 Computer 平台反过来盯这批账号：共享 IP、一次性邮箱域名、回调主机三个维度一聚类，几十个账号就现出同一个战役的轮廓。这个细节比「AI 防 AI」的口号有用得多：关联依据是基础设施指纹，不是模型猜的。</p>
+
+<h2>SSRF 如何修复：判定必须发生在连接那一刻</h2>
+
+<p>攻击者在用户可提交 URL 的功能里试了完整的一套 bypass：直接打 169.254.169.254 被拒后，改十进制 2852039166、十六进制 0xa9fea9fe，构造畸形 URL 骗解析器，借公共隧道服务跳重定向，还用 rbndr.us 做 DNS rebinding——校验时解析到公网 IP，真正 fetch 时翻成元数据地址。这类攻击里，<strong>先解析一次 IP 放行、再把 host 交给 HTTP 客户端二次解析</strong>是典型死法。</p>
+
+<p>下面这段脚本用标准库把两类坑同时堵上：数字形式的 IP 先归一化，DNS 名字拿两次应答模拟校验与连接时刻的差异。复制成 ssrf_guard.py 直接跑：</p>
+
+<pre><code>import ipaddress
+from urllib.parse import urlsplit
+
+BLOCKED = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12",
+    "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
+)]
+
+
+def expand_ipv4(host):
+    if host.isdigit():
+        n = int(host)
+        if n &gt; 4294967295:
+            return None
+        return str(ipaddress.IPv4Address(n))
+    if host.startswith("0x"):
+        try:
+            return str(ipaddress.IPv4Address(int(host, 16)))
+        except ValueError:
+            return None
+    parts = host.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        try:
+            return str(ipaddress.IPv4Address(host))
+        except ValueError:
+            return None
+    return host
+
+
+def bad_ip(addr):
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return None
+    return any(ip in net for net in BLOCKED)
+
+
+def check(url, dns_map=None):
+    p = urlsplit(url)
+    if p.scheme not in ("http", "https"):
+        return None, "scheme"
+    if p.username or p.password:
+        return None, "userinfo"
+    host = expand_ipv4(p.hostname or "")
+    if not host:
+        return None, "empty-host"
+    literal = bad_ip(host)
+    if literal is True:
+        return host, "literal-blocked"
+    if literal is False:
+        return host, "literal-ok"
+    answers = (dns_map or {}).get(host)
+    if answers is None:
+        return host, "resolve-at-connect"
+    first, second = answers
+    if bad_ip(first) or bad_ip(second):
+        return host, "dns-rebind-blocked"
+    return host, "dns-ok"
+
+
+CASES = [
+    ("http://example.com/x", None),
+    ("http://127.0.0.1/admin", None),
+    ("http://2852039166/latest/meta-data/", None),
+    ("http://0xa9fea9fe/latest/meta-data/", None),
+    ("http://rebind.example/x", ("93.184.216.34", "169.254.169.254")),
+    ("http://public.example/x", ("93.184.216.34", "203.0.113.7")),
+    ("ftp://example.com/x", None),
+]
+
+for url, answers in CASES:
+    host, verdict = check(url, {"rebind.example": answers[0:2]} if answers else None)
+    if verdict in ("scheme", "userinfo", "empty-host"):
+        print(url, "BLOCK", verdict)
+    elif verdict in ("literal-blocked", "dns-rebind-blocked"):
+        print(url, "BLOCK", verdict, host)
+    else:
+        print(url, "ALLOW", verdict, host)
+</code></pre>
+
+<pre><code>$ python ssrf_guard.py
+http://example.com/x ALLOW resolve-at-connect example.com
+http://127.0.0.1/admin BLOCK literal-blocked 127.0.0.1
+http://2852039166/latest/meta-data/ BLOCK literal-blocked 169.254.169.254
+http://0xa9fea9fe/latest/meta-data/ BLOCK literal-blocked 169.254.169.254
+http://rebind.example/x BLOCK dns-rebind-blocked rebind.example
+http://public.example/x ALLOW resolve-at-connect public.example
+ftp://example.com/x BLOCK scheme</code></pre>
+
+<p>生产代码里 resolve-at-connect 不能是放行：拿到连接用的那个 IP 后必须再校验一次，重定向每一跳都重来。这段示例把「校验」和「连接」分开了，是为了把逻辑摊开看；接 HTTP 客户端时要把 IP 钉死在连接对象上，而不是让库再解析一遍域名。</p>
+
+<h2>给 agent 装一个廉价审计钩子</h2>
+
+<p>《Agent harnesses need their eBPF》那篇文章的实验很扎心：给 agent 开放 compact()、set_effort() 和实时上下文表，5 个长任务 25 次运行，成功率从 92% 掉到 52%；让它改 harness 自己的 token 计数，计数显示 28410，实际渲染 33628，预算 32K，400 个模拟 session 里 5 个溢出，而 crash rollback、回归测试、LLM reviewer 全放过了。结论不是「多埋点」，而是机制层得由 harness 自己握着。</p>
+
+<p>完整的答案是 eBPF/seccomp 这类进程外保护。在开发机上，Python 的 audit hook 能先给你一个能跑的最小版：它在事件发生的那一刻触发，agent 自己改业务代码绕不过去。保存为 audit_agent.py，和上面的 ssrf_guard.py 放同一目录：</p>
+
+<pre><code>import socket
+import sys
+
+events = []
+
+
+def hook(event, args):
+    if event == "socket.connect":
+        host, port = args[1][0], args[1][1]
+        events.append("DENY socket.connect " + host + ":" + str(port))
+        raise RuntimeError("blocked metadata connect")
+    if event == "open":
+        path = str(args[0])
+        if "credentials" in path:
+            events.append("DENY open " + path)
+            raise RuntimeError("blocked secret read")
+        if path.endswith(".py"):
+            events.append("ALLOW open " + path)
+
+
+sys.addaudithook(hook)
+
+try:
+    sock = socket.create_connection(("169.254.169.254", 80), 0.2)
+    sock.close()
+except Exception as exc:
+    events.append("caught " + type(exc).__name__ + ": " + str(exc))
+
+for path in ("ssrf_guard.py", "aws/credentials"):
+    try:
+        handle = open(path, "r")
+        handle.close()
+    except Exception as exc:
+        events.append("caught " + type(exc).__name__ + ": " + str(exc))
+
+print(chr(10).join(events))
+</code></pre>
+
+<pre><code>$ python audit_agent.py
+DENY socket.connect 169.254.169.254:80
+caught RuntimeError: blocked metadata connect
+ALLOW open ssrf_guard.py
+DENY open aws/credentials
+caught RuntimeError: blocked secret read</code></pre>
+
+<p>aws/credentials 这个文件根本不存在，但钩子在文件系统碰它之前就拦下来了——这正是要的效果。注意 audit hook 不是安全边界：同进程里的恶意代码也能调 sys.addaudithook 再装一个钩子。上线时把策略判定放进 agent 沙箱外，用 eBPF、seccomp 或独立代理进程执行，这里的脚本只用来把「事件驱动、默认拒绝」的写法跑通。</p>
+
+<h2>今天就能改的三处默认值</h2>
+
+<ul><li><strong>出站 URL 功能：</strong>校验和连接用同一个解析结果，重定向逐跳重查；十进制、十六进制、八进制形式的 IP 先归一化；rbndr.us 这类 DNS rebinding 服务直接拉黑。</li><li><strong>凭证面：</strong>Bedrock 相关角色改成单任务短期凭证，禁止长期 AK/SKY；清 git 历史里的 OAuth token 和 .env.production；demo 环境的管理 API 不许裸奔。另外两家公司就是分别从「已删除 git 历史中的活凭证」和「暴露的 demo 管理 API」被打开的。</li><li><strong>可观测性：</strong>按 IP、邮箱域名、回调主机做跨账号聚类；给 agent harness 加 socket.connect 和敏感文件读取的事件日志，规则放在沙箱外。</li></ul>
+
+<p>Perplexity 说暴露的服务器只是更大行动的一角，攻击者的最终用途也没查清。能确定的是：这次守住靠的是 VulnCheck 式的老本行——连接时校验、严格授权、干净的历史。agent 把攻击成本打下来了，没把基线要求改掉。</p>""",
+    "related": [("AI 智能体沙箱逃逸：1200 个 agent 怎么越狱", "blog/ai-agent-sandbox-escape-2026/"), ("AI 记忆投毒与提示注入：开发者自查清单", "blog/ai-memory-poisoning-2026/")],
+},
+{
+    "slug": "world-snapshot-model-2026",
+    "category": "ai",
+    "date": "2026-12-03",
+    "updated": "2026-12-03",
+    "tags": ["世界快照模型", "WSM", "计算机视觉", "LoRA"],
+    "title": "世界快照模型 WSM 拆解：1148 个视觉任务、12.5M 隧道与「比 LoRA 快 100 倍」的口径 | DevTools 博客",
+    "description": "新智元 2026-12-03 报道的世界快照模型 WSM 把检测、深度、边缘、材质等 1148 个视觉任务写成世界信息之间的有向边。论文 arXiv:2611.24917 给出 256 通道 WSG、12.5M TunnelingNet、19-38.5 倍更新效率。本文拆开「100 倍」口径、训练预算和许可限制，附可运行任务图与预算脚本。",
+    "keywords": "世界快照模型, WSM, World Snapshot Models, WSM v1, world snapshot graphics, WSG 256 通道, TunnelingNet, MTA 模态隧穿注意力, 1148 个视觉任务, 3042 条任务路径, 比 LoRA 快 100 倍, LoRA 训练效率, ControlNet 替代方案, 统一视觉任务, 深度估计 如何部署, RGB to Normal 教程, WSM pip install wsms, WSMPipeline 教程, FLUX.2 Klein 4B, 14B MoE 对比, CVPR 2025 VGGT, ICCV 2023 ControlNet, 12.5M 参数, 视觉任务如何统一, 计算机视觉 统一表示, how to deploy world snapshot model, world snapshot model tutorial, how to unify vision tasks, WSM commercial license, Rutgers RU-NCRL, 非商用许可, 2026 计算机视觉 开源模型",
+    "h1": "世界快照模型 WSM 拆解：1148 个视觉任务、12.5M 隧道与「比 LoRA 快 100 倍」的口径",
+    "summary": "把 RGB、深度、法线、边缘都塞进一张 256 通道的世界快照，任务就成了节点之间的有向边。WSM 真正值钱的不是又刷了几个 SOTA，而是 12.5M 参数换掉一整套专用模型的组织方式——但 100 倍这个数字要先拆口径。",
+    "body": """<p>12 月 3 日 10:22，新智元发了一篇《比 LoRA 快 100 倍！世界快照模型统一上千个视觉任务》。标题里的 100 倍很抓人，论文（arXiv:2611.24917，2026-11-18 提交，11-19 修订）里没有这个数：它给的是参数匹配条件下 19.0 到 38.5 倍的更新效率，以及训练样本预算至少缩小 11600 倍。三个口径被媒体压成了一句话。想用这套东西，先学会把数字拆开。</p>
+
+<h2>把视觉任务改写成图上的一条边</h2>
+
+<p>WSM 的起点是一句相当激进的假设：如果世界信息都能编码进图像，那图像处理就是世界处理。它把 RGB、几何、运动、位姿、材质、语义、光照、PBR、音频等塞进最多 256 通道的 World Snapshot Graphics（.wsg），每种模态是节点，每种输入到输出的关系是一条有向边。分类、检测、分割、深度、重建、编辑、渲染、规划、控制，都变成「给定一部分世界信息，生成另一部分」。</p>
+
+<p>这个改写带来一个工程上的好处：模型不用为每个任务重新找一套结构。训练接口收敛成四类——文本或噪声生成视觉信息；文本加参考图做条件控制；从 RGB 证据估计世界信息；非 RGB 模态之间直接转换。仓库 README 里给出的推理入口已经按这个思路做了：<code>WSMPipeline.from_pretrained</code> 传 inputs 和 output 的通道 token，pipeline 只物化共享骨干和选中任务的 TunnelingNet。不用把 18B 参数全部展开到显存里跑一个边缘检测。</p>
+
+<pre><code>from wsms import WSMPipeline
+
+pipe = WSMPipeline.from_pretrained(
+    "World-Snapshot/WSM_v1",
+    inputs=["0-2"],
+    output="36-38",
+    device="cuda:0",
+)
+result = pipe("input.png", num_inference_steps=10)
+result.images[0].save("normal.png")</code></pre>
+
+<p>下面这个标准库小脚本把这层关系抽象出来：六个模态、六条边，其中 RGB 到 Depth 再到 Normal 再到 Edge 最后回到 RGB 正好形成一条可组合的视觉链。改通道 token 或加新边，就能拿它先检查任务图有没有断链，再上真模型。</p>
+
+<pre><code>from collections import defaultdict
+
+PATHS = [
+    ("RGB", "Depth", "0-2", "36-38", 1740),
+    ("Depth", "Normal", "36-38", "40-42", 12500000),
+    ("Normal", "Edge", "40-42", "44-46", 12500000),
+    ("Edge", "RGB", "44-46", "0-2", 440),
+    ("Normal", "Human", "40-42", "48-50", 12500000),
+    ("RGB", "Normal", "0-2", "40-42", 1740),
+]
+
+graph = defaultdict(list)
+for src, dst, token_in, token_out, steps in PATHS:
+    graph[src].append((dst, token_in + " -&gt; " + token_out))
+
+nodes = sorted({name for src, dst, _, _, _ in PATHS for name in (src, dst)})
+print("nodes:", ", ".join(nodes))
+print("edges:", len(PATHS))
+for src in ("RGB", "Depth", "Normal", "Edge"):
+    outs = "; ".join(dst + " (" + path + ")" for dst, path in graph[src])
+    print(src, "=&gt;", outs)
+print("chain:", " -&gt; ".join(("RGB", "Depth", "Normal", "Edge", "RGB")))
+</code></pre>
+
+<pre><code>$ python task_graph.py
+nodes: Depth, Edge, Human, Normal, RGB
+edges: 6
+RGB =&gt; Depth (0-2 -&gt; 36-38); Normal (0-2 -&gt; 40-42)
+Depth =&gt; Normal (36-38 -&gt; 40-42)
+Normal =&gt; Edge (40-42 -&gt; 44-46); Human (40-42 -&gt; 48-50)
+Edge =&gt; RGB (44-46 -&gt; 0-2)
+chain: RGB -&gt; Depth -&gt; Normal -&gt; Edge -&gt; RGB</code></pre>
+
+<h2>100 倍、11600 倍和 1120 倍分别是谁</h2>
+
+<p>论文最硬的一组数据来自三层评估：共同留出集、训练后才公开的新图像、完全独立的公共标注器（相对深度用公开深度模型，边缘用 OpenCV Canny）。三层都过，跨三种接口五项任务拿到 23 个第一、3 个第二。几个正面交锋值得单独看：</p>
+
+<ul><li>RGB→相对深度：VGGT（CVPR 2025 Best Paper）训练花 9 天乘 64 张 A100，约 13800 A100 小时；WSM 对应 ChannelHead 在一张 A100 上做了 1740 次单样本更新。边界精度在两个容差下分别高 53.5% 和 40.4%，梯度 MAE 低 28.4%。</li><li>Edge→RGB：统一 OpenCV Canny 条件，七项质量指标全第一；相比 IP-Adapter 加 ControlNet，MAE 降 66.1%、MSE 降 83.5%、PSNR 从 11.47 到 19.83、SSIM 从 0.226 到 0.845。训练 440 次单样本更新，单卡 A100 上 8.5 分钟；论文给的可恢复预算口径是至少缩小 11600 倍。</li><li>非 RGB→非 RGB：对手 MODUS 是 14B 总参、7B 激活、64 张 GH200 跑 88.5 小时；WSM 每项任务只训 12.5M 参数，推理步数少五倍、速度快 6.9 倍，样本预算至少小 2200 倍。</li></ul>
+
+<p>算术很简单：14B 除以 12.5M 是 1120 倍，7B 激活除以 12.5M 是 560 倍。这说的是参数规模比，不是速度比。19.0 到 38.5 倍说的是 Modality Tunneling Attention 在参数匹配消融里的更新效率，可识别结构提前 77 到 100 步出现；11600 倍说的是样本预算。把它们都叫「比 LoRA 快 100 倍」，等于把三种单位的数塞进同一个瓶子。</p>
+
+<pre><code>TASKS = 1148
+PATHS = 3042
+PAIRS = 517
+HEADS = 1034
+TUNNEL = 12500000
+MODUS = 14000000000
+MODUS_ACTIVE = 7000000000
+VGGT_A100_HOURS = 64 * 24 * 9
+CHANNEL_UPDATES = 1740
+EDGE_UPDATES = 440
+EDGE_MINUTES = 8.5
+PAPER_BUDGET_RATIO = 11600
+
+print("tasks", TASKS, "paths", PATHS, "pairs", PAIRS, "heads", HEADS)
+print("modus-total/tunnel", round(MODUS / TUNNEL))
+print("modus-active/tunnel", round(MODUS_ACTIVE / TUNNEL))
+print("vggt-a100-hours", VGGT_A100_HOURS)
+print("channel-updates", CHANNEL_UPDATES, "edge-updates", EDGE_UPDATES)
+print("edge-seconds-per-update", round(EDGE_MINUTES * 60 / EDGE_UPDATES, 2))
+print("conservative-budget-shrink", str(PAPER_BUDGET_RATIO) + "x")
+</code></pre>
+
+<pre><code>$ python budget.py
+tasks 1148 paths 3042 pairs 517 heads 1034
+modus-total/tunnel 1120
+modus-active/tunnel 560
+vggt-a100-hours 13824
+channel-updates 1740 edge-updates 440
+edge-seconds-per-update 1.16
+conservative-budget-shrink 11600x</code></pre>
+
+<p>注意 VGGT 那 13824 A100 小时和 WSM 的 1740 次更新不是同一种计量：一次单样本更新的墙钟时间取决于数据、分辨率和优化器设置，不能直接换算成 A100 小时相除。论文自己用的是保守倍数，我们也别替它吹。</p>
+
+<h2>落地前先看清三件事</h2>
+
+<p>第一是许可。骨干 FLUX.2 Klein 4B 是 Apache 2.0，但 WSM 仓库在 2026-11-18 的 README 里写的是 Rutgers Non-commercial Research License（RU-NCRL）：研究、教学、个人非商用可以，商用要单独联系 compliance@research.rutgers.edu，注明 Rutgers Docket #2027-020。「全部开源」和「能放进产品」不是一回事。</p>
+
+<p>第二是体积。2026-11-21 仓库把 WSM v1 合并成单个 43 GB 模型文件，约 18B 参数；训练 checkpoint、优化器状态和日志另放。它靠稀疏激活只物化选中的 tunnel，但 43 GB 底座不会因为任务只有 12.5M 就消失。</p>
+
+<p>第三是证据边界。1148 项任务和 3042 条路径是覆盖面证据，23 个第一来自五项代表任务加外部标注器；这两层不能互换。对团队来说，更现实的用法是把 WSM 当任务图基础设施：先画清楚自己的模态边，再决定哪条边值得训一个 12.5M 的 tunnel，而不是把「统一视觉」当口号写进架构决策。</p>
+
+<p>新智元的标题说计算机视觉重生。我更愿意把它读成一句工程判断：当任务多到上千，值得重排的不是模型参数，而是能力的组织方式。</p>""",
+    "related": [("多智能体编排的真相：编排层才是新瓶颈", "blog/multi-agent-orchestration-2026/"), ("MOPD 多教师在线策略蒸馏：把 headroom 收回来", "blog/mopd-multi-teacher-distillation-2026/")],
+},
+{
     "slug": "amazon-ergo-open-weights-2026",
     "category": "ai",
     "date": "2026-12-02",
