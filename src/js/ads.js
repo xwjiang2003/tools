@@ -5,10 +5,18 @@
  * rectangle after the tool/article body. Do not load both leaderboards: a
  * hidden iframe still counts as an impression and looks like invalid traffic.
  *
- * Adsterra expects the global `atOptions` to be set immediately before its
- * external script executes. Because dynamically inserted scripts fetch in
- * parallel, we load the queue one at a time and wait for onload/onerror before
- * setting `atOptions` for the next zone.
+ * Adsterra reads the single global `atOptions` at the moment it builds the
+ * iframe, so two zones on one page share one mutable slot. Switching
+ * `atOptions` while the previous zone's script is still downloading makes that
+ * script build a creative with the *next* zone's size - this is how a 300x250
+ * rectangle ended up in the header slot on a 2150px-wide viewport. Two rules
+ * keep us safe:
+ *
+ *   1. Never hand the slot to the next zone until the current script has
+ *      fired load/error. bauval.org is slow from some regions (>20s here), so
+ *      the old 12s cap expired mid-download.
+ *   2. Validate every iframe against the zone that owns the container and drop
+ *      the ones that do not match, including late arrivals after handover.
  */
 (function () {
   'use strict';
@@ -18,6 +26,14 @@
     topMobile: { key: '87fdfc3eed630be843d5c9c41660dcb3', width: 320, height: 50 },
     inline: { key: 'a19dfa7cee36b99e95ed36a8deea92ec', width: 300, height: 250 }
   };
+
+  // Hard ceiling only for a stalled request; the normal handover waits for
+  // load/error, however long that takes.
+  var SCRIPT_TIMEOUT = 45000;
+  // After the script is in memory, give the creative a moment to be injected.
+  var IFRAME_GRACE = 1500;
+  var SIZE_TOLERANCE = 8;
+
   var queue = [];
   var running = false;
 
@@ -32,6 +48,33 @@
     loadNext();
   }
 
+  function show(container) {
+    container.hidden = false;
+    if (!/\bhas-ad\b/.test(container.className)) container.className += ' has-ad';
+  }
+
+  function hide(container) {
+    container.hidden = true;
+    container.className = container.className.replace(/\s*has-ad\b/, '');
+  }
+
+  function sizeOf(iframe) {
+    var w = parseInt(iframe.getAttribute('width'), 10);
+    var h = parseInt(iframe.getAttribute('height'), 10);
+    if (!w || !h) {
+      var rect = iframe.getBoundingClientRect();
+      w = w || Math.round(rect.width);
+      h = h || Math.round(rect.height);
+    }
+    return { w: w, h: h };
+  }
+
+  function matches(iframe, zone) {
+    var s = sizeOf(iframe);
+    return Math.abs(s.w - zone.width) <= SIZE_TOLERANCE &&
+      Math.abs(s.h - zone.height) <= SIZE_TOLERANCE;
+  }
+
   function mount(item) {
     var container = item.container;
     var zone = item.zone;
@@ -43,22 +86,21 @@
     var placeholder = container.querySelector('.ad-placeholder');
     if (placeholder) placeholder.innerHTML = '';
 
-    function show() {
-      container.hidden = false;
-      if (!/\bhas-ad\b/.test(container.className)) container.className += ' has-ad';
-    }
-
-    function hide() {
-      container.hidden = true;
-      container.className = container.className.replace(/\s*has-ad\b/, '');
-    }
-
-    // The network inserts its iframe after the script loads, sometimes after a
-    // creative request. Watch the slot so a late iframe still becomes visible.
-    var observer = null;
+    // Watch the slot for the whole page life, not just until handover: a zone
+    // whose script arrives late can still inject a creative borrowed from the
+    // next zone's atOptions.
     if (window.MutationObserver) {
-      observer = new MutationObserver(function () {
-        if (container.querySelector('iframe')) show();
+      var observer = new MutationObserver(function () {
+        var frames = container.querySelectorAll('iframe');
+        for (var i = 0; i < frames.length; i += 1) {
+          var frame = frames[i];
+          if (matches(frame, zone)) {
+            show(container);
+          } else {
+            if (frame.parentNode) frame.parentNode.removeChild(frame);
+            hide(container);
+          }
+        }
       });
       observer.observe(container, { childList: true, subtree: true });
     }
@@ -78,40 +120,41 @@
     script.async = false;
     script.src = 'https://bauval.org/22/' + zone.key;
 
-    var done = false;
-    var guard = window.setTimeout(function () { complete(true); }, 12000);
-    function complete(ok) {
-      if (done) return;
-      done = true;
-      window.clearTimeout(guard);
-      script.onload = null;
-      script.onerror = null;
-      // A loaded script does not guarantee a creative: localhost, blocked
-      // requests and no-fill all leave the slot empty. Hide it in that case
-      // instead of leaving a blank band on the page.
-      if (ok && container.querySelector('iframe')) {
-        show();
-        if (observer) observer.disconnect();
-      } else {
-        hide();
-      }
+    var settled = false;
+    var graceTimer = null;
+    var hardStop = null;
+
+    function settle() {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(graceTimer);
+      window.clearTimeout(hardStop);
+      // The observer stays attached on purpose: a stalled script that finally
+      // runs after handover can still inject the wrong creative into this
+      // slot, and that is exactly the case we must keep cleaning up.
       finish();
     }
 
+    // Called once the zone has had its chance: keep a creative that matches,
+    // drop one that does not, and collapse the slot when nothing arrived.
+    function closeOut() {
+      var frame = container.querySelector('iframe');
+      if (frame && matches(frame, zone)) {
+        show(container);
+      } else {
+        if (frame && frame.parentNode) frame.parentNode.removeChild(frame);
+        hide(container);
+      }
+      settle();
+    }
+
     script.onload = function () {
-      var attempts = 0;
-      var poll = window.setInterval(function () {
-        attempts += 1;
-        if (container.querySelector('iframe')) {
-          window.clearInterval(poll);
-          complete(true);
-        } else if (attempts >= 10) {
-          window.clearInterval(poll);
-          complete(false);
-        }
-      }, 500);
+      // Script is parsed; the iframe may follow immediately or a beat later.
+      graceTimer = window.setTimeout(closeOut, IFRAME_GRACE);
     };
-    script.onerror = function () { complete(false); };
+    script.onerror = function () { hide(container); settle(); };
+
+    hardStop = window.setTimeout(closeOut, SCRIPT_TIMEOUT);
     container.appendChild(script);
   }
 
