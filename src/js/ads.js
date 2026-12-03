@@ -40,10 +40,28 @@
       return;
     }
 
-    container.hidden = false;
-    container.className += ' has-ad';
     var placeholder = container.querySelector('.ad-placeholder');
     if (placeholder) placeholder.innerHTML = '';
+
+    function show() {
+      container.hidden = false;
+      if (!/\bhas-ad\b/.test(container.className)) container.className += ' has-ad';
+    }
+
+    function hide() {
+      container.hidden = true;
+      container.className = container.className.replace(/\s*has-ad\b/, '');
+    }
+
+    // The network inserts its iframe after the script loads, sometimes after a
+    // creative request. Watch the slot so a late iframe still becomes visible.
+    var observer = null;
+    if (window.MutationObserver) {
+      observer = new MutationObserver(function () {
+        if (container.querySelector('iframe')) show();
+      });
+      observer.observe(container, { childList: true, subtree: true });
+    }
 
     var options = document.createElement('script');
     options.text = 'atOptions = ' + JSON.stringify({
@@ -61,7 +79,7 @@
     script.src = 'https://bauval.org/22/' + zone.key;
 
     var done = false;
-    var guard = window.setTimeout(function () { complete(true); }, 8000);
+    var guard = window.setTimeout(function () { complete(true); }, 12000);
     function complete(ok) {
       if (done) return;
       done = true;
@@ -71,15 +89,27 @@
       // A loaded script does not guarantee a creative: localhost, blocked
       // requests and no-fill all leave the slot empty. Hide it in that case
       // instead of leaving a blank band on the page.
-      if (!ok || !container.querySelector('iframe')) {
-        container.hidden = true;
-        container.className = container.className.replace(/\s*has-ad\b/, '');
+      if (ok && container.querySelector('iframe')) {
+        show();
+        if (observer) observer.disconnect();
+      } else {
+        hide();
       }
       finish();
     }
 
     script.onload = function () {
-      window.setTimeout(function () { complete(true); }, 400);
+      var attempts = 0;
+      var poll = window.setInterval(function () {
+        attempts += 1;
+        if (container.querySelector('iframe')) {
+          window.clearInterval(poll);
+          complete(true);
+        } else if (attempts >= 10) {
+          window.clearInterval(poll);
+          complete(false);
+        }
+      }, 500);
     };
     script.onerror = function () { complete(false); };
     container.appendChild(script);
