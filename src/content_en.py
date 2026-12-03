@@ -21,7 +21,7 @@ TOOLS_EN = {
             'devtools.help collects 40+ browser-based tools for developers: JSON formatting and conversion, '
             'regex testing, Unix timestamp conversion, Base64 and URL encoding, MD5/SHA hashing, base '
             'conversion from 2 to 36, UUID and Snowflake decoding, cron expressions, code formatters and '
-            'time zone reference pages. No sign-up, no ads, nothing uploaded, ten languages.'
+            'time zone reference pages. No sign-up, no pop-ups, nothing uploaded, ten languages.'
         ),
         'keywords': (
             'online tools,developer tools,web tools,json formatter,regex tester,timestamp converter,'
@@ -229,7 +229,7 @@ TOOLS_EN = {
         'description': (
             'Test a regular expression right in the browser: matches highlight as you type, every capture '
             'group is listed, and the replacement template previews $1 references instantly. Toggle g/i/m/s/u '
-            'independently and drop in built-in patterns for email, phone, URL and dates. No sign-up, no ads.'
+            'independently and drop in built-in patterns for email, phone, URL and dates. No sign-up, no pop-ups.'
         ),
         'keywords': (
             'regex tester,regex online,regular expression tester,regex match,regex replace,'
@@ -576,7 +576,7 @@ TOOLS_EN = {
             ('Maintained Per Release', 'The applicable Go version and update date are shown; '
              'entries are reviewed after each Go release.'),
             ('Pure Static, No Signup', 'Content is baked into the page at build time — complete '
-             'on first paint, no login, no ads, no tracking.'),
+             'on first paint, no login, no pop-ups, no data entry required.'),
         ],
         'steps': [
             'Type a command or keyword (e.g. tidy, proxy, replace) into the search box to '
@@ -765,7 +765,7 @@ TOOLS_EN = {
         'description': (
             'A tech news page rebuilt automatically every day from Hacker News, TechCrunch, '
             'The Verge, Ars Technica and Joho no Todai. Every headline links straight to the original article. '
-            'No signup, no ads, no tracking.'
+            'No signup, no pop-ups, no data entry required.'
         ),
         'keywords': (
             'tech news today,daily tech headlines,hacker news front page,developer news,'
@@ -1927,7 +1927,7 @@ TOOLS_EN = {
             ('Language tabs + full-text search', 'Filter to one language with the tabs; the search box matches titles, descriptions and code at once.'),
             ('Readable without JS', 'Every snippet is baked into the HTML at build time, so it stays fully visible with JavaScript disabled or for crawlers that never run scripts.'),
             ('English code comments', 'All code comments are in English, so snippets drop straight into any project without half-translated remarks.'),
-            ('Local and private', 'A plain static page: no login, no ads, no tracking of anything you type.'),
+            ('Input stays local', 'A plain static page: no login, no pop-ups, and nothing you type is collected.'),
         ],
         'steps': [
             'Click a language tab (Go / Python / JavaScript / Shell / SQL / Git) to filter to that group.',
@@ -2116,7 +2116,7 @@ TOOLS_EN = {
             ('Runs in your browser', 'The 268 KB wasm engine is self-hosted and warms up in the background after page load. Formatting is fully local — your code never leaves your device.'),
             ('Syntax error positions', 'Invalid code produces Go-compiler-style messages with line:column and a reason, pointing straight at the problem.'),
             ('Copy or download', 'Copy the result in one click or download it as a .go file. Code that is already gofmt-formatted comes back unchanged.'),
-            ('No sign-up, no ads', 'Open the page and use it. No accounts, no queues, no limits, no ads or pop-ups.'),
+            ('No sign-up', 'Open the page and use it. No accounts, no queues, no limits, no forced pop-ups.'),
             ('Go resources included', 'The site also has a Go toolchain cheatsheet, a deep dive on gofmt vs goimports, and copy-ready Go snippets to go with this tool.'),
         ],
         'steps': [
@@ -3054,7 +3054,7 @@ TOOLS_EN = {
 # Same headings/structure as the Chinese version (h2 + p + ul/ol), translated.
 PRIVACY_BODY_EN = """
 <h1>Privacy Policy</h1>
-<p class="legal-updated">Last updated: September 10, 2026</p>
+<p class="legal-updated">Last updated: December 3, 2026</p>
 
 <h2>1. Data You Enter Into the Tools</h2>
 <p>
@@ -3098,6 +3098,7 @@ PRIVACY_BODY_EN = """
 <ul>
   <li><strong>cdn.jsdelivr.net</strong> — provides the YAML / TOML conversion libraries, loaded on demand (only on the relevant tool pages).</li>
   <li><strong>hm.baidu.com</strong> — Baidu Analytics, used for site statistics.</li>
+  <li><strong>bauval.org</strong> — Adsterra ad script; the actual creatives and follow-up requests may come from Adsterra's partner domains.</li>
 </ul>
 <p>
   The code editor (CodeMirror) and the QR code generation library used to come from
@@ -3105,7 +3106,7 @@ PRIVACY_BODY_EN = """
   site's own domain, so loading them no longer involves any communication with Cloudflare.
 </p>
 <p>
-  No third-party domains beyond these three are requested. If you work in a privacy-sensitive
+  No third-party domains beyond those listed above are requested directly (ad creatives are loaded by the ad provider inside its iframe). If you work in a privacy-sensitive
   environment you can block them; apart from the visit counter and the editor's syntax highlighting,
   every tool keeps working, because all computation happens locally and does not depend on these
   external resources.
@@ -3113,15 +3114,23 @@ PRIVACY_BODY_EN = """
 
 <h2>4. Advertising</h2>
 <p>
-  This site may display advertising in the future to cover running costs. If that happens, ad
-  providers may use cookies or similar technologies to serve ads, and this policy will be updated at
-  the same time to name those providers and describe how they use data. This site currently
-  <strong>displays no advertising</strong>.
+  This site displays advertising through <strong>Adsterra</strong> to cover hosting and bandwidth
+  costs. The ad script is served from <code>bauval.org</code>; the creatives come from Adsterra and
+  its advertisers. The ad provider may set cookies or use similar technologies and collect your IP
+  address, browser and device details, pages viewed, referrer and ad-interaction data for ad
+  delivery, frequency capping, fraud prevention and measurement.
+</p>
+<p>
+  <strong>Anything you type or paste into a tool is not sent to the ad provider.</strong> The ad
+  script only fills the ad slots and does not read input fields, editors or local files. You can
+  block <code>bauval.org</code> and subsequent ad requests in your browser or with an extension;
+  every tool keeps working. Adsterra's own privacy policy applies to the data it processes:
+  <a href="https://adsterra.com/privacy-policy/" rel="noopener">Adsterra privacy policy</a>.
 </p>
 
 <h2>5. Cookies and Local Storage</h2>
-<p><strong>This site sets no cookies of its own.</strong> The only cookies come from Baidu Analytics,
-described above, and are used to distinguish unique visitors and recognise returning ones. You can
+<p><strong>This site sets no cookies of its own.</strong> Cookies on the page come from Baidu
+Analytics and Adsterra, described above, for analytics and ad delivery/frequency capping. You can
 clear or block them at any time in your browser.</p>
 <p>
   The site also uses browser localStorage to remember two preferences. They stay on your device, are

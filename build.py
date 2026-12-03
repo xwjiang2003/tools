@@ -129,7 +129,7 @@ JS_MODULES = [
     'string-tools.js', 'generator.js', 'home.js',
     'cidr.js', 'user-agent.js', 'punycode.js', 'url-parser.js', 'coordinate.js',
     'number-to-chinese.js', 'markdown-table.js', 'unit-converter.js', 'htpasswd.js',
-    'altimeter.js', 'qr-decode.js', 'gitignore.js', 'totp.js',
+    'altimeter.js', 'qr-decode.js', 'gitignore.js', 'totp.js', 'ads.js',
 ]
 
 # ---------------------------------------------------------------- 按页资产裁剪（2026-10-19）
@@ -242,10 +242,16 @@ CM_DEAD_TAGS = [
 ]
 
 def assets_for(slug):
-    """slug → (modules, css_groups, keep_cdn)。 evergreen 页按前缀匹配。"""
+    """slug → (modules, css_groups, keep_cdn)。 evergreen 页按前缀匹配。
+
+    ads.js 对所有主模板页面统一追加（privacy.html 用独立模板，不加载广告）。
+    广告位本身由 ads.js 在运行时按页面类型决定是否填充。
+    """
     if slug and slug.startswith(EVERGREEN_PREFIXES):
-        return (('core.js',), ('base', 'evergreen'), False)
+        return (('core.js', 'ads.js'), ('base', 'evergreen'), False)
     mods = PAGE_MODULES.get(slug, ('core.js',))
+    if slug != 'privacy':
+        mods = tuple(mods) + ('ads.js',)
     groups = PAGE_CSS.get(slug, ('base',))
     return (mods, groups, slug in PAGE_KEEP_CM)
 
@@ -2163,7 +2169,7 @@ def llms_txt():
         '',
         'Key facts:',
         f'- {tool_count} tools, each on its own URL; every page runs entirely client-side '
-        '(no upload, no signup, no ads).',
+        '(no upload, no signup, no forced pop-ups).',
         '- 10 languages: Chinese at the root and en/ja/ko/es/pt-BR/fr/de/ru/id directories, '
         'each with a full translated copy of every page.',
         '- A tech news page is rebuilt daily at 08:00 UTC+8 from public RSS feeds; '

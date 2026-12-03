@@ -35,7 +35,7 @@ HOME_TEXT = {
         'live_cta': '时间戳转换',
         'why': [
             ('数据不上传', '解析、转换、加密全部在浏览器本地执行，页面没有把输入发往后端的代码。'),
-            ('免注册无广告', '没有弹窗、没有强制登录、没有"下载客户端"，打开就能用完就走。'),
+            ('免注册无弹窗', '没有强制弹窗、没有强制登录、没有"下载客户端"，打开就能用完就走。'),
             ('十种语言', '中、英、日、韩、西、葡、法、德、俄、印尼语，各自有独立 URL 与正文。'),
             ('断网也能用', '首次加载后离线仍可继续使用，适合内网环境、飞机上和临时排障。'),
         ],
@@ -73,7 +73,7 @@ HOME_TEXT = {
         'live_cta': 'Timestamp converter',
         'why': [
             ('Nothing is uploaded', 'Parsing, conversion and hashing all run locally; no page here posts your input to a server.'),
-            ('No sign-up, no ads', 'No pop-ups, no forced login, no desktop download. Open it, use it, close it.'),
+            ('No sign-up, no pop-ups', 'No forced pop-ups, no forced login, no desktop download. Open it, use it, close it.'),
             ('Ten languages', 'Chinese, English, Japanese, Korean, Spanish, Portuguese, French, German, Russian and Indonesian — each with its own URL and content.'),
             ('Works offline', 'Once loaded, the tools keep working without a connection — handy on planes, intranets and during incident triage.'),
         ],
