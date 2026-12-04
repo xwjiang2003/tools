@@ -6,6 +6,226 @@
 """
 
 ARTICLES_EN = {
+"deepseek-748b-4090-memory-ceiling-2026": {
+    "slug": "deepseek-748b-4090-memory-ceiling-2026",
+    "category": "ai",
+    "date": "2026-12-04",
+    "updated": "2026-12-04",
+    "tags": ["DeepSeek V4.1 Flash", "RTX 4090 local serving", "MoE offload", "TTFT"],
+    "title": "748B on One RTX 4090: The 468GB Memory Bandwidth Bill Behind 78 tok/s | DevTools Blog",
+    "description": "On 2026-12-03 Axel Labs served unquantized DeepSeek-V4.1-Flash 748B on a single RTX 4090: 78.76 decode tok/s, 4.50 second first token, and 468.1 GiB of resident host RAM. This post derives the 4.512 GB per token bandwidth floor from 40 layers times 6 experts times 4.25 bits, explains the 196.90 second TTFT on a 128K prompt, and ships runnable budget scripts.",
+    "keywords": "DeepSeek V4.1 Flash local serving, DeepSeek 748B RTX 4090, how to run 748B on one GPU, 748B memory requirement, MoE expert offload memory bandwidth, MXFP4 4.25 bit, EPYC 9534 DDR5 460.8 GB/s, how to reduce time to first token, 128K prefill slow fix, vLLM MoE offload tutorial, KV cache memory calculator, deepseek local hardware checklist, decode tokens per second memory bandwidth, reduce TTFT long context, prefill versus decode benchmark, local LLM hardware budget calculator, how to estimate LLM inference bandwidth, local LLM deployment pitfalls, step-by-step 748B setup, model router for long context",
+    "h1": "748B on One RTX 4090: The 468GB Memory Bandwidth Bill Behind 78 tok/s",
+    "summary": "A 24GB card cannot hold 510.3GB of weights, and nobody re-quantized anything. The bottleneck moved from VRAM to DDR5 bandwidth: every token pulls 4.512 GB from memory, and 78.76 tok/s already spends about three quarters of the theoretical peak.",
+    "body": """<p>Start with the numbers that are easiest to misread. Axel Labs (2026-12-03) used exactly one 24GB RTX 4090, with the dashboard showing 22.7/24.0 GiB. The same machine also had one AMD EPYC 9534 socket and 468.1 GiB of resident host memory, with zero swap. The 510.3 GB checkpoint did not shrink. The warehouse lives in RAM; the GPU is the workshop.</p>
+
+<p>The demo came with a receipt: all 52 weight files passed SHA-256 verification, FP8 plus MXFP4 is the released precision with no second quantization, and one SVG request produced 6,862 tokens in 91.61 seconds. Decode ran at 78.76 tok/s, end to end at 74.91 tok/s, with a 4.50 second wait for the first token. Hacker News put it on the front page on 2026-12-03 at 324 points.</p>
+
+<h2>4.512 GB per token: decode is a bandwidth problem</h2>
+
+<p>Why is 24GB enough? Each token wakes a small slice of the experts. According to the DeepSeek technical report and the 1017 config.json as summarized in several 2026-12-04 breakdowns: 40 layers, 384 routed experts plus one shared expert per layer, 6 experts selected per token, expert intermediate dimension 2304, hidden dimension 5120, FP4 expert weights. One SwiGLU expert has three 5120 by 2304 matrices. Six experts across 40 layers means roughly 8.49B routed parameters touched per token. MXFP4 shares one 8-bit scale per 32 four-bit values, or 4.25 bits per weight, which works out to 4.512 GB per token.</p>
+
+<p>An EPYC 9534 has 12 DDR5-4800 channels, a theoretical 460.8 GB/s. Divide one by the other and the ceiling is 102.12 tok/s. The observed 78.76 tok/s implies 355.4 GB/s, about 77.1 percent of peak. I recomputed it with the standard library; save this as bandwidth.py and run it:</p>
+
+<pre><code>LAYERS = 40
+EXPERTS = 6
+HIDDEN = 5120
+INTER = 2304
+BITS = 4.25
+BW_GBS = 460.8
+RESIDENT_GIB = 468.1
+OBS_DECODE = 78.76
+SHORT_DECODE = 42.81
+
+per_expert = 3 * HIDDEN * INTER
+per_token = LAYERS * EXPERTS * per_expert
+bytes_per_token = per_token * BITS / 8 / 1e9
+ceiling = BW_GBS / bytes_per_token
+need_bw = OBS_DECODE * bytes_per_token
+sweep = RESIDENT_GIB * 1024 ** 3 / 1e9 / BW_GBS
+step_ms = 1000 / OBS_DECODE
+
+print("routed params per token:", per_token)
+print("bytes per decode token:", round(bytes_per_token, 3), "GB")
+print("decode ceiling:", round(ceiling, 2), "tok/s")
+print("observed decode:", OBS_DECODE, "tok/s -&gt;", round(need_bw, 1), "GB/s =", round(100 * need_bw / BW_GBS, 1), "percent of peak")
+print("full resident sweep:", round(sweep, 3), "s =", round(sweep * 1000 / step_ms, 1), "decode steps")</code></pre>
+
+<p>Output:</p>
+
+<pre><code>routed params per token: 8493465600
+bytes per decode token: 4.512 GB
+decode ceiling: 102.12 tok/s
+observed decode: 78.76 tok/s -&gt; 355.4 GB/s = 77.1 percent of peak
+full resident sweep: 1.091 s = 85.9 decode steps</code></pre>
+
+<p>The last line is the useful one. Sweeping all 468.1 GiB once takes 1.091 seconds even at peak bandwidth, which is 85.9 decode steps. A single step therefore cannot read the whole model: it reads the slice the router selected. Do not treat 77.1 percent as a measured memory counter. It assumes every token reads the full 4.512 GB; expert reuse across adjacent tokens would push real traffic lower, and confirming the number needs a counter trace. The receipt makes throughput reproducible, not independently verified.</p>
+
+<h2>196.90 seconds to the first token on 128K input</h2>
+
+<p>Same machine, same checkpoint, second test: a synthetic log of 127,993 tokens, asked to return three exact values buried at the start, middle, and end. All three came back correctly, but the first token arrived after 196.90 seconds and the full request took 199.95 seconds. The following 183 output tokens then arrived at 59.69 tok/s. The short prompt took 4.50 seconds to first token, 43.8 times less, while decode speed barely moved.</p>
+
+<p>That gap draws the boundary. Expert offloading suits short input and long output, such as turning structured data into a complete SVG or code file. It is a poor fit for a full manual plus one question. Dividing 127,993 by 196.90 gives about 650.0 prefill tokens per second, only 1/10.89 of decode. Hitting a 30 second first-token target on 128K input would need 4,266.4 prefill tok/s, a 6.6 times gap that no flag will close.</p>
+
+<pre><code>RATE = 650.0
+INPUT = 127993
+TTFT_SHORT = 4.50
+TTFT_LONG = 196.90
+
+for budget in [5, 30, 120]:
+    limit = int(budget * RATE)
+    verdict = "local" if INPUT &lt;= limit else "remote"
+    print(budget, "s budget:", limit, "tokens -&gt;", verdict)
+
+print("short prompt ttft:", TTFT_SHORT, "s")
+print("128K ttft:", TTFT_LONG, "s =", round(TTFT_LONG / TTFT_SHORT, 1), "x longer")
+print("needed speed for 30s:", round(INPUT / 30, 1), "tok/s prefill")</code></pre>
+
+<p>Output:</p>
+
+<pre><code>5 s budget: 3250 tokens -&gt; remote
+30 s budget: 19500 tokens -&gt; remote
+120 s budget: 78000 tokens -&gt; remote
+short prompt ttft: 4.5 s
+128K ttft: 196.9 s = 43.8 x longer
+needed speed for 30s: 4266.4 tok/s prefill</code></pre>
+
+<h2>What this machine is actually for</h2>
+
+<p>On 2026-12-03 Sebastian Raschka used the Artificial Analysis Progress Index to measure how far open-weight flagships trail the closed frontier at release: two to six months, 64 days for Kimi K3.1 Pro on release day and 93 days by December 3, 175 days for Amazon Ergo. Jiqizhixin reported on 2026-12-04 that DeepSeek drew its first AI safety line, with advanced models possibly staying closed. Read together, the demo is not proof that a consumer card replaces a datacenter. It is proof that an open checkpoint with verifiable weights and no second quantization can still be deployed on terms the owner chooses.</p>
+
+<p>If you build one, budget for resident RAM rather than VRAM, since 468 GiB of server memory costs more than the card. Use a platform with at least 12 memory channels; two consumer channels cannot feed 355 GB/s. Measure achieved GB/s with a memory counter before writing any SLA. Route long context to a GPU-rich node and keep this box for short input and long output. Do not skip the SHA-256 check across all 52 files, and think hard before accepting a community re-quantization.</p>
+
+<p>24GB of VRAM, 468GB of RAM, 78 tok/s. Those numbers do not conflict. They just replace the question of whether the model fits with the question of how many bytes you can move per second.</p>""",
+    "related": [("KV cache compression and the long-context memory bill", "blog/kv-cache-compression-long-context-2026/"), ("Local MoE serving on consumer hardware", "blog/local-moe-serving-freetoken-colibri-2026/"), ("Nemotron 3 Super deployment and hardware matrix", "blog/nemotron-3-super-2026/")],
+},
+"tokedex-benchmark-router-audit-2026": {
+    "slug": "tokedex-benchmark-router-audit-2026",
+    "category": "tooling",
+    "date": "2026-12-04",
+    "updated": "2026-12-04",
+    "tags": ["Tokedex", "Model routing", "LLM gateway", "Artificial Analysis"],
+    "title": "Tokedex Goes Open Source: Check These 15 Held Models Before Trusting the Router | DevTools Blog",
+    "description": "Artificial Analysis open-sourced Tokedex on 2026-12-03. I pulled the 17MB source tree and its sealed catalogue snapshot: rankingAsOf is 2026-12-04, 15 models are held out of routing, and the cheapest model above 50 Intelligence is actually gpt-6-1-terra max at 0.961108 dollars per task. Includes a runnable catalogue audit and an effort-flip demo.",
+    "keywords": "Tokedex, Artificial Analysis Tokedex, open source LLM gateway, how to self-host a model router, benchmark based routing, cheapest 50 intelligence, Tokedex tutorial, docker compose up tokedex, Claude Code switch model, Anthropic Messages API gateway, OpenAI Responses API gateway, x-tokedex-strategy-evidence, heldModels, projection contract, streaming fallback limit, provider order prompt cache, how to fix model_not_found router, LLM gateway budget controls, model router failover how to, how to pin model versions, Tokedex catalogue audit step-by-step, how to route Claude Code to other models, avoid model routing cost drift",
+    "h1": "Tokedex Goes Open Source: Check These 15 Held Models Before Trusting the Router",
+    "summary": "Thirty-odd lines of config can point Claude Code at another vendor. But the built-in routers read a sealed catalogue snapshot, and a model being listed does not mean it can be selected. Three implicit contracts matter more than the feature list.",
+    "body": """<p>Artificial Analysis took its benchmarking business one step further on 2026-12-03: Tokedex, an MIT-licensed self-hosted router and token management gateway. The README makes getting started look almost too short. Clone the repo, change directory, run docker compose up --no-build, open 127.0.0.1:4000, and sign in with the master key printed in the log. Aiera carried the news at 00:26 on 2026-12-04. Between running it and trusting team traffic with it sit three questions: where does catalogue data come from, why are some models eligible, and what happens on failure.</p>
+
+<h2>Built-in routers do not query live scores</h2>
+
+<p>I pulled the tarball, 17MB, dated 2026-12-04, and opened typescript/catalogue/production/expected/compiled.v1.json. It records rankingAsOf as 2026-12-04T23:59:59.999Z, qualityMetric as aa-intelligence-index.v5, and contains 154 models across 358 endpoints. An ID such as aa/cheapest-50-intelligence therefore selects from the scores in that sealed snapshot, not from a live API call made at request time. The response header x-tokedex-strategy-evidence: metadata@sha256:... pins that evidence into the log.</p>
+
+<p>These two commands reproduce the check. The script uses only the standard library:</p>
+
+<pre><code>curl -sSL -o compiled.json https://raw.githubusercontent.com/ArtificialAnalysis/Tokedex/main/typescript/catalogue/production/expected/compiled.v1.json
+curl -sSL -o defs.json https://raw.githubusercontent.com/ArtificialAnalysis/Tokedex/main/typescript/catalogue/production/router-definitions.v1.json
+python catalogue_audit.py compiled.json defs.json</code></pre>
+
+<pre><code>import json
+import sys
+
+compiled = json.load(open(sys.argv[1], encoding="utf-8"))
+defs = json.load(open(sys.argv[2], encoding="utf-8"))
+mm = compiled["modelMetadata"]
+
+held = [row["modelId"] for row in defs["heldModels"]]
+print("rankingAsOf:", mm["rankingAsOf"])
+print("qualityMetric:", mm["qualityMetric"])
+print("models:", len(mm["models"]), "endpoints:", len(mm["endpoints"]))
+print("held models:", len(held))
+
+for floor in [30, 40, 50]:
+    pool = []
+    for mid, rows in ((r["modelId"], r["variants"]) for r in mm["models"]):
+        if mid in held:
+            continue
+        for v in rows:
+            intel = v["intelligenceIndex"]
+            cost = v["costPerTask"]
+            if intel is None or cost is None or intel["estimated"]:
+                continue
+            if intel["value"] &gt;= floor:
+                pool.append((float(cost["usd"]), intel["value"], mid, v["variantId"]))
+    pool.sort(key=lambda row: (row[0], row[2], row[3]))
+    print("floor", floor, "eligible variants:", len(pool), "distinct models:", len(set(row[2] for row in pool)))
+    for cost, intel, mid, vid in pool[:5]:
+        print("  ", format(cost, ".6f"), intel, mid, vid)</code></pre>
+
+<p>Output:</p>
+
+<pre><code>rankingAsOf: 2026-12-04T23:59:59.999Z
+qualityMetric: aa-intelligence-index.v5
+models: 154 endpoints: 358
+held models: 15
+floor 30 eligible variants: 47 distinct models: 22
+   0.116228 34.1 aa-release:muse-ember xhigh
+   0.135936 36 aa-release:muse-ember max
+   0.168805 38.2 aa-release:gpt-6-1-terra medium
+   0.225896 30.5 aa-release:gpt-6-1-terra non-reasoning
+   0.248361 34.6 aa-release:claude-haiku-5-5 xhigh
+floor 40 eligible variants: 27 distinct models: 11
+   0.259280 42.4 aa-release:gpt-6-1-terra high
+   0.400689 45.3 aa-release:gpt-6-1-terra xhigh
+   0.797987 41.2 aa-release:gemini-4-hydrogen medium
+   0.881896 44.1 aa-release:gemini-4-neon low
+   0.961108 51.3 aa-release:gpt-6-1-terra max
+floor 50 eligible variants: 15 distinct models: 8
+   0.961108 51.3 aa-release:gpt-6-1-terra max
+   1.873314 50.8 aa-release:gemini-4-hydrogen high
+   1.904556 54.9 aa-release:gemini-4-neon medium
+   3.160159 53.9 aa-release:gemini-4-hydrogen xhigh
+   3.464565 51.8 aa-release:claude-opus-5-5 high</code></pre>
+
+<p>The operational consequence is simple: when the catalogue changes, the model behind the same aa/ ID can change. The docs acknowledge that scores and costs move, and that clients get 404 model_not_found if a later catalogue leaves no qualifying model. For production, create your own router ID with a fixed candidate list instead of writing an aa/ ID into client config.</p>
+
+<h2>Fifteen held models: listed, but never routed</h2>
+
+<p>The top of router-definitions.v1.json has a heldModels array with 15 entries in this snapshot. The reason is nearly identical for each: Router membership derived before its own-cell recordings; recording follows. The list includes gpt-6-2-astra, gpt-6-1-sol, claude-opus-5, deepseek-v4-pro, and ernie-5-5-flash-base. Following the code leads to typescript/packages/engine/src/catalogue/shadow-router.ts, where held models are explicitly excluded with reason held. Other exclusions include no ranking variant, missing metric, retired endpoint, missing capability, and mismatched projection contract. Intelligence metrics must also have estimated set to false.</p>
+
+<p>That explains a common confusion: the console lists a model and the provider key is configured, yet aa/cheapest never picks it. Membership in built-in routers is derived, not equal to all connected models. During triage, read the exclusion reason rather than the provider list.</p>
+
+<h2>Change the effort, change the winner</h2>
+
+<p>Above the 50 floor, the winner is gpt-6-1-terra at the max variant: index 51.3, 0.961108 dollars per task. The same model at medium scores 38.2 and costs 0.168805 dollars, and fails the floor outright. The cheapest model above 50 is therefore not the cheapest model overall. It is the cheapest measured candidate at a declared reasoning effort that also clears the filter. That is why the docs require a rankingVariantId on every router member.</p>
+
+<pre><code>rows = [
+    ("gpt-6-1-terra", "medium", 38.2, 0.168805),
+    ("gpt-6-1-terra", "max", 51.3, 0.961108),
+    ("claude-haiku-5-5", "xhigh", 34.6, 0.248361),
+    ("gemini-4-neon", "medium", 54.9, 1.904556),
+]
+
+floor = 50
+pool = []
+for mid, vid, intel, cost in rows:
+    if intel &gt;= floor:
+        pool.append((cost, mid, vid))
+
+pool.sort()
+print("floor:", floor, "passing variants:", len(pool))
+for cost, mid, vid in pool:
+    print("  ", format(cost, ".6f"), mid, vid)
+print("cheapest passing:", pool[0][1], pool[0][2])</code></pre>
+
+<p>Output:</p>
+
+<pre><code>floor: 50 passing variants: 2
+   0.961108 gpt-6-1-terra max
+   1.904556 gemini-4-neon medium
+cheapest passing: gpt-6-1-terra max</code></pre>
+
+<p>Another naming trap: the built-in cost strategy sorts by blended token price with an input to output weight of 3 to 1, excluding cached input rates. aa/cheapest sorts by benchmarked cost per task. Both are called cheapest and neither computes the same thing. A custom strategy allows at most eight pipeline steps and declares exactly which facts it reads; a misspelled fact gets a 400 invalid_model_group_strategy, which is a good failure mode.</p>
+
+<h2>Streaming fallback and projection contracts bite</h2>
+
+<p>The gateway translates between OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages. Models on the same API can still express tool calls differently, and the router preview reports addressProblem when they do not share a projection contract. Do not skip that preview. Fallback covers rate-limited, provider-unavailable, timeout, and transport-error by default; prompt overflow needs context-length-exceeded added explicitly. A streaming request cannot switch models after the first token is sent. Continuations carrying tool results retry each provider a few times to preserve the prompt cache, which can conflict with cheapest-first ordering.</p>
+
+<p>My rollout order: start the local compose stack with two providers and one curl request; validate the projection contract with preview; bind the router to your own model ID; use the explain endpoint to inspect ranking and exclusions and archive the strategy evidence digest; only then point Claude Code or Codex at it, with a budget on every key. Artificial Analysis does not accept outside pull requests, only issues, so reading the source is faster than waiting upstream for edge cases.</p>
+
+<p>Turning a leaderboard into a policy is a good idea. Just remember that a leaderboard is data while a router is a promise, and a versioned catalogue sits between the two.</p>""",
+    "related": [("The real cost of multi-agent orchestration", "blog/multi-agent-orchestration-2026/"), ("Budget guardrails against token exhaustion attacks", "blog/bla-token-budget-exhaustion-2026/"), ("DeepSeek app API parameter traps", "blog/deepseek-app-api-tool-orchestration-2026/")],
+},
 "perplexity-bedrock-agent-attack-2026": {
     "slug": "perplexity-bedrock-agent-attack-2026",
     "category": "security",

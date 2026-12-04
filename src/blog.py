@@ -50,6 +50,226 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "deepseek-748b-4090-memory-ceiling-2026",
+    "category": "ai",
+    "date": "2026-12-04",
+    "updated": "2026-12-04",
+    "tags": ["DeepSeek V4.1 Flash", "RTX 4090 本地部署", "MoE 显存优化", "TTFT"],
+    "title": "一张 4090 跑 748B：78 tok/s 背后的 468GB 内存带宽账 | DevTools 博客",
+    "description": "Axel Labs 2026-12-03 用单张 RTX 4090 跑完未量化的 DeepSeek-V4.1-Flash 748B：解码 78.76 tok/s、首 token 4.50 秒，代价是 468.1 GiB 常驻主机内存。本文从 40 层 × 6 专家 × 4.25 bit 反解 4.512 GB/token 的内存带宽天花板，解释为什么 128K 长文首 token 要等 196.90 秒，并给出可运行的预算脚本与路由建议。",
+    "keywords": "DeepSeek V4.1 Flash 本地部署, DeepSeek 748B RTX 4090, 单卡 4090 跑 748B 教程, 748B 模型显存需求, 如何在一张 4090 上运行大模型, MoE 专家卸载 内存带宽, MXFP4 4.25 bit, EPYC 9534 DDR5 460.8 GB/s, TTFT 首 token 延迟 如何降低, 128K 长上下文 prefill 慢怎么解决, vLLM MoE offload 实操, KV cache 显存估算, DeepSeek V4.1 Flash 参数 激活参数, 本地大模型硬件配置清单, 4090 跑大模型 how to, how to run 748B model on one GPU, DeepSeek V4.1 Flash step-by-step, decode tokens per second memory bandwidth, MoE expert offloading tutorial, reduce time to first token long context, prefill vs decode benchmark, local LLM hardware budget calculator, 如何估算大模型推理带宽, 大模型本地部署避坑",
+    "h1": "一张 4090 跑 748B：78 tok/s 背后的 468GB 内存带宽账",
+    "summary": "24GB 显卡装不下 510.3GB 权重，但这次没人量化模型。真正的瓶颈从显存挪到了 DDR5 带宽：每生成一个 token 要从内存搬 4.512 GB，78.76 tok/s 已经吃掉了理论峰值的四分之三。",
+    "body": """<p>先把最容易读错的数字摆正。Axel Labs（2026-12-03）那台机器确实只有一张 24GB 的 RTX 4090，仪表盘读到 22.7/24.0 GiB；但同一台机器还插着一颗 AMD EPYC 9534，推理进程常驻 468.1 GiB 主机内存，swap 为 0。510.3 GB 的官方权重一点没缩水，只是仓库放在内存里，显卡当车间用。</p>
+
+<p>演示本身也给了完整收据：52 个权重文件全部通过 SHA-256 校验，FP8 + MXFP4 是官方发布精度，没有二次量化；一条生成 SVG 的请求吐出 6,862 个 token，耗时 91.61 秒，解码 78.76 tok/s，端到端 74.91 tok/s，首 token 等了 4.50 秒。Hacker News 12 月 3 日把这条贴到首页，324 分。</p>
+
+<h2>4.512 GB/token：解码速度是一道带宽题</h2>
+
+<p>为什么 24GB 够用？因为每个 token 只叫醒一小部分专家。据 DeepSeek 技术报告与 1017 检查点的 config.json（转引自 2026-12-04 多方拆解）：模型 40 层，每层 384 个路由专家加 1 个共享专家，每个 token 只选 6 个；专家中间维度 2304，隐藏维度 5120，专家权重是 FP4。一个 SwiGLU 专家有三块 5120 × 2304 的矩阵，六块专家乘四十层，每 token 触碰约 8.49B 个路由专家参数。MXFP4 每 32 个四比特值共享一个八比特缩放，折合 4.25 bit/权重，算出来是 4.512 GB/token。</p>
+
+<p>EPYC 9534 是 12 通道 DDR5-4800，理论峰值 460.8 GB/s。把这两个数除一下，天花板就是 102.12 tok/s。实测 78.76 tok/s 反推需要 355.4 GB/s，约等于峰值的 77.1%。这段计算我用标准库复算过，复制成 bandwidth.py 就能跑：</p>
+
+<pre><code>LAYERS = 40
+EXPERTS = 6
+HIDDEN = 5120
+INTER = 2304
+BITS = 4.25
+BW_GBS = 460.8
+RESIDENT_GIB = 468.1
+OBS_DECODE = 78.76
+SHORT_DECODE = 42.81
+
+per_expert = 3 * HIDDEN * INTER
+per_token = LAYERS * EXPERTS * per_expert
+bytes_per_token = per_token * BITS / 8 / 1e9
+ceiling = BW_GBS / bytes_per_token
+need_bw = OBS_DECODE * bytes_per_token
+sweep = RESIDENT_GIB * 1024 ** 3 / 1e9 / BW_GBS
+step_ms = 1000 / OBS_DECODE
+
+print("routed params per token:", per_token)
+print("bytes per decode token:", round(bytes_per_token, 3), "GB")
+print("decode ceiling:", round(ceiling, 2), "tok/s")
+print("observed decode:", OBS_DECODE, "tok/s ->", round(need_bw, 1), "GB/s =", round(100 * need_bw / BW_GBS, 1), "percent of peak")
+print("full resident sweep:", round(sweep, 3), "s =", round(sweep * 1000 / step_ms, 1), "decode steps")</code></pre>
+
+<p>输出：</p>
+
+<pre><code>routed params per token: 8493465600
+bytes per decode token: 4.512 GB
+decode ceiling: 102.12 tok/s
+observed decode: 78.76 tok/s -&gt; 355.4 GB/s = 77.1 percent of peak
+full resident sweep: 1.091 s = 85.9 decode steps</code></pre>
+
+<p>最后一行才是重点：把 468.1 GiB 全扫一遍在理论峰值下也要 1.091 秒，相当于 85.9 个解码步。所以每一步绝不可能"把整个模型读一遍"——它读的是被路由选中的那一小片。也别把 77.1% 当实测内存占用：这里假设每个 token 都读满 4.512 GB，专家在相邻 token 间复用会把真实流量压低；要坐实这个数得看内存计数器。Axel Labs 的收据能复算吞吐，但第三方独立复现还没出现，这点是厂商自证。</p>
+
+<h2>128K 输入的首 token 等了 196.90 秒</h2>
+
+<p>同一台机器、同一个检查点，第二个测试塞进去 127,993 个 token 的日志，要模型从开头、中间、结尾各抠一个值返回 JSON。结果三个值全对，首 token 却等了 196.90 秒，完整请求 199.95 秒；后面的 183 个输出 token 又以 59.69 tok/s 的速度出来。短请求 4.50 秒首 token 和长请求 196.90 秒相差 43.8 倍，decode 速度却基本没变。</p>
+
+<p>这个反差把适用边界画得很清楚：专家卸载适合"输入短、输出长"的活，比如把一段结构化数据变成完整代码或 SVG；它不适合把整本手册塞进去再问一句话。按 127,993 除以 196.90 算，这台机器的预填充约 650.0 tok/s，只有解码的 1/10.89。想让 128K 输入在 30 秒内出首 token，预填充得跑到 4,266.4 tok/s——差了 6.6 倍，不是调参数能补的。</p>
+
+<pre><code>RATE = 650.0
+INPUT = 127993
+TTFT_SHORT = 4.50
+TTFT_LONG = 196.90
+
+for budget in [5, 30, 120]:
+    limit = int(budget * RATE)
+    verdict = "local" if INPUT &lt;= limit else "remote"
+    print(budget, "s budget:", limit, "tokens -&gt;", verdict)
+
+print("short prompt ttft:", TTFT_SHORT, "s")
+print("128K ttft:", TTFT_LONG, "s =", round(TTFT_LONG / TTFT_SHORT, 1), "x longer")
+print("needed speed for 30s:", round(INPUT / 30, 1), "tok/s prefill")</code></pre>
+
+<p>输出：</p>
+
+<pre><code>5 s budget: 3250 tokens -&gt; remote
+30 s budget: 19500 tokens -&gt; remote
+120 s budget: 78000 tokens -&gt; remote
+short prompt ttft: 4.5 s
+128K ttft: 196.9 s = 43.8 x longer
+needed speed for 30s: 4266.4 tok/s prefill</code></pre>
+
+<h2>该拿这台机器干什么</h2>
+
+<p>Sebastian Raschka 在 12 月 3 日用 Artificial Analysis Progress Index 算了个对照：开放权重旗舰在发布时落后闭源前沿 2 到 6 个月，Kimi K3.1 Pro 发布日是 64 天，到 12 月 3 日累积到 93 天，Amazon Ergo 是 175 天。机器之心 12 月 4 日同日报道 DeepSeek 首次划定 AI 安全红线、先进模型或限制开源。把这些放在一起看，这次演示的价值不在于证明"消费卡能干数据中心活"，而在于证明一个没二次量化、权重可校验的开放检查点，仍然能被个人按自己的吞吐/成本取舍来部署。</p>
+
+<p>真要照做，我的建议只有几条：先按常驻内存而不是显存做预算，468 GiB 的主机内存比那张卡贵得多；选 12 通道以上的服务器平台，消费级平台两条内存通道喂不饱 355 GB/s；上线前用内存计数器量一遍实际 GB/s，别拿理论峰值写 SLA；把长上下文请求路由到显存充足的节点，本地这台只接短输入长输出；52 个文件的 SHA-256 校验别跳过，二次量化前先问自己能不能接受精度漂移。</p>
+
+<p>24GB 显卡、468GB 内存、78 tok/s——这三个数放在一起并不矛盾。它只是把"模型放得下吗"换成了"每秒能搬多少字节"。</p>""",
+    "related": [("长上下文 KV 缓存压缩：显存账怎么算", "blog/kv-cache-compression-long-context-2026/"), ("本地 MoE 服务与消费级硬件的边界", "blog/local-moe-serving-freetoken-colibri-2026/"), ("Nemotron 3 Super 部署与硬件矩阵", "blog/nemotron-3-super-2026/")],
+},
+{
+    "slug": "tokedex-benchmark-router-audit-2026",
+    "category": "tooling",
+    "date": "2026-12-04",
+    "updated": "2026-12-04",
+    "tags": ["Tokedex", "模型路由", "LLM 网关", "Artificial Analysis"],
+    "title": "Tokedex 开源：把榜单变成路由策略前，先看这 15 个 held 模型 | DevTools 博客",
+    "description": "Artificial Analysis 2026-12-03 开源 Tokedex 路由与 token 网关。我拉下 17MB 源码与随版本封存的目录数据审计：rankingAsOf 停在 2026-12-04、15 个模型被 held 出路由、「最便宜的 50 分以上模型」实际是 gpt-6-1-terra max（每任务 0.961108 美元）。附可运行目录审计脚本与 effort 翻转演示。",
+    "keywords": "Tokedex, Artificial Analysis Tokedex, 开源 LLM 网关, 模型路由器 自建教程, benchmark based routing, 按榜单自动选模型, cheapest 50 intelligence, Tokedex 如何部署, docker compose up tokedex, Claude Code 换模型教程, Anthropic Messages API 网关, OpenAI Responses API 网关, x-tokedex-strategy-evidence, 目录审计 script, heldModels, 路由器 投影契约, projection contract, 流式 fallback 限制, provider order 提示缓存, 模型路由成本失控 如何排查, how to self-host a model router, Tokedex tutorial step-by-step, how to route Claude Code to other models, LLM gateway budget controls, model router failover how to, fix model_not_found router, 如何锁定模型版本 避免漂移",
+    "h1": "Tokedex 开源：把榜单变成路由策略前，先看这 15 个 held 模型",
+    "summary": "37 行配置就能让 Claude Code 调用别家模型，但内置路由读的是封存快照，榜单上有名字不等于路由里能选到。拉一遍源码，三个隐式契约比功能列表更值得先读。",
+    "body": """<p>Artificial Analysis 12 月 3 日把自家 benchmarking 生意往前推了一步：Tokedex，MIT 许可的自托管路由与 token 管理网关。README 给的开局短得离谱——git clone、cd、docker compose up --no-build，浏览器打开 127.0.0.1:4000，用日志里打印的 master key 登录。新智元 12 月 4 日 00:26 也转了这条消息。但"能跑起来"和"敢让团队流量过它"之间，隔着目录数据怎么来、模型凭什么入选、失败时怎么回退这三件事。</p>
+
+<h2>内置路由不实时查分，它读一份封存目录</h2>
+
+<p>我把仓库 tarball 拉下来（17MB，2026-12-04 快照），直接看 typescript/catalogue/production/expected/compiled.v1.json。这份文件里写着 rankingAsOf 是 2026-12-04T23:59:59.999Z，qualityMetric 是 aa-intelligence-index.v5，一共 154 个模型、358 个端点。换句话说，aa/cheapest-50-intelligence 这类 ID 选择的是"当时那份目录里的分数"，不是打开请求时去查 API。响应头 x-tokedex-strategy-evidence: metadata@sha256:... 就是把这份证据钉在日志里。</p>
+
+<p>用下面两段命令可以自己复算，脚本只依赖标准库：</p>
+
+<pre><code>curl -sSL -o compiled.json https://raw.githubusercontent.com/ArtificialAnalysis/Tokedex/main/typescript/catalogue/production/expected/compiled.v1.json
+curl -sSL -o defs.json https://raw.githubusercontent.com/ArtificialAnalysis/Tokedex/main/typescript/catalogue/production/router-definitions.v1.json
+python catalogue_audit.py compiled.json defs.json</code></pre>
+
+<pre><code>import json
+import sys
+
+compiled = json.load(open(sys.argv[1], encoding="utf-8"))
+defs = json.load(open(sys.argv[2], encoding="utf-8"))
+mm = compiled["modelMetadata"]
+
+held = [row["modelId"] for row in defs["heldModels"]]
+print("rankingAsOf:", mm["rankingAsOf"])
+print("qualityMetric:", mm["qualityMetric"])
+print("models:", len(mm["models"]), "endpoints:", len(mm["endpoints"]))
+print("held models:", len(held))
+
+for floor in [30, 40, 50]:
+    pool = []
+    for mid, rows in ((r["modelId"], r["variants"]) for r in mm["models"]):
+        if mid in held:
+            continue
+        for v in rows:
+            intel = v["intelligenceIndex"]
+            cost = v["costPerTask"]
+            if intel is None or cost is None or intel["estimated"]:
+                continue
+            if intel["value"] &gt;= floor:
+                pool.append((float(cost["usd"]), intel["value"], mid, v["variantId"]))
+    pool.sort(key=lambda row: (row[0], row[2], row[3]))
+    print("floor", floor, "eligible variants:", len(pool), "distinct models:", len(set(row[2] for row in pool)))
+    for cost, intel, mid, vid in pool[:5]:
+        print("  ", format(cost, ".6f"), intel, mid, vid)</code></pre>
+
+<p>输出：</p>
+
+<pre><code>rankingAsOf: 2026-12-04T23:59:59.999Z
+qualityMetric: aa-intelligence-index.v5
+models: 154 endpoints: 358
+held models: 15
+floor 30 eligible variants: 47 distinct models: 22
+   0.116228 34.1 aa-release:muse-ember xhigh
+   0.135936 36 aa-release:muse-ember max
+   0.168805 38.2 aa-release:gpt-6-1-terra medium
+   0.225896 30.5 aa-release:gpt-6-1-terra non-reasoning
+   0.248361 34.6 aa-release:claude-haiku-5-5 xhigh
+floor 40 eligible variants: 27 distinct models: 11
+   0.259280 42.4 aa-release:gpt-6-1-terra high
+   0.400689 45.3 aa-release:gpt-6-1-terra xhigh
+   0.797987 41.2 aa-release:gemini-4-hydrogen medium
+   0.881896 44.1 aa-release:gemini-4-neon low
+   0.961108 51.3 aa-release:gpt-6-1-terra max
+floor 50 eligible variants: 15 distinct models: 8
+   0.961108 51.3 aa-release:gpt-6-1-terra max
+   1.873314 50.8 aa-release:gemini-4-hydrogen high
+   1.904556 54.9 aa-release:gemini-4-neon medium
+   3.160159 53.9 aa-release:gemini-4-hydrogen xhigh
+   3.464565 51.8 aa-release:claude-opus-5-5 high</code></pre>
+
+<p>结论很实际：目录一换，同一个 aa/ 路由 ID 选中的模型可能就换了。官方文档也承认分数与成本会随目录变化，还写了目录更新后没有模型合格时客户端会拿到 404 model_not_found。要给生产环境一个稳定的候选集，就建自己的 router ID，别直接把 aa/ 内置路由写进客户端配置。</p>
+
+<h2>15 个 held 模型：榜单有名，路由无份</h2>
+
+<p>router-definitions.v1.json 顶上有个 heldModels 数组，这次快照里 15 条，理由几乎都一样：Router membership derived before its own-cell recordings; recording follows。名单里有 gpt-6-2-astra、gpt-6-1-sol、claude-opus-5、deepseek-v4-pro、ernie-5-5-flash-base 等。我顺着找到 typescript/packages/engine/src/catalogue/shadow-router.ts，逻辑写得更明白：held 的模型被显式 exclude，reason 就叫 held；除此之外，没有排名变体、指标缺失、端点退役、能力不匹配、投影契约不一致，都会在某种方言上把它踢出候选。 intelligence 指标还要求 estimated === false，估计值不算。</p>
+
+<p>这解释了一个常见困惑：控制台里能看到这个模型、供应商 key 也配了，为什么 aa/cheapest 里没有它？因为内置路由的候选池是派生的，不是"所有已连接模型"。排查时看 exclude 原因，比翻供应商列表有用。</p>
+
+<h2>同一个模型换个 effort，就从淘汰变第一</h2>
+
+<p>60 分线以下的模型不算，50 分线以上的第一名是 gpt-6-1-terra 的 max 变体：指数 51.3，每任务 0.961108 美元。同一个模型换成 medium 变体，指数 38.2、每任务 0.168805 美元，直接被 50 分线刷掉。所谓"最便宜的 50 分以上模型"并不等于最便宜的模型，它等于"在声明的推理档位上测量过、且过线的候选里最便宜的那个"。Tokedex 文档要求给每个成员设置 rankingVariantId，原因就在这里。</p>
+
+<pre><code>rows = [
+    ("gpt-6-1-terra", "medium", 38.2, 0.168805),
+    ("gpt-6-1-terra", "max", 51.3, 0.961108),
+    ("claude-haiku-5-5", "xhigh", 34.6, 0.248361),
+    ("gemini-4-neon", "medium", 54.9, 1.904556),
+]
+
+floor = 50
+pool = []
+for mid, vid, intel, cost in rows:
+    if intel &gt;= floor:
+        pool.append((cost, mid, vid))
+
+pool.sort()
+print("floor:", floor, "passing variants:", len(pool))
+for cost, mid, vid in pool:
+    print("  ", format(cost, ".6f"), mid, vid)
+print("cheapest passing:", pool[0][1], pool[0][2])</code></pre>
+
+<p>输出：</p>
+
+<pre><code>floor: 50 passing variants: 2
+   0.961108 gpt-6-1-terra max
+   1.904556 gemini-4-neon medium
+cheapest passing: gpt-6-1-terra max</code></pre>
+
+<p>还有一个容易混的口径：文档里的内置 cost 策略按 token 价格排序，输入/输出权重 3:1，缓存输入价不参与；aa/cheapest 用的则是 benchmark 出来的每任务成本。两个都叫"cheapest"，算的不是一回事。自定义策略最多八步流水线，声明哪些 fact 就读哪些 fact，写错一个名字网关直接 400 invalid_model_group_strategy，这反而是好事。</p>
+
+<h2>流式回退和投影契约：两个真会咬人的坑</h2>
+
+<p>网关能在三种方言之间翻译：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages。但文档明说，同一 API 上的不同模型对工具调用的表达可能不一样，创建路由前的 preview 会报告 addressProblem: models do not share a projection contract。别跳过这一步。回退也有边界：默认只认 rate-limited、provider-unavailable、timeout、transport-error，prompt too long 要自己加 context-length-exceeded；流式请求一旦吐出第一个 token 就不能换模型；带工具结果的后续轮次会在每个供应商上多试几次以保住提示缓存，这和"最便宜优先"的默认顺序偶尔会打架。</p>
+
+<p>我的落地顺序是：本地 docker compose 起服务，先只接两个供应商跑通 curl；用 preview 验投影契约，再把路由绑定到自己的模型 ID；用 explain 端点核对排名和排除理由，用策略请求的 sha256 证据头做发布留档；最后才把 Claude Code 或 Codex 指过来，并且给每个 key 设预算。Artificial Analysis 自己不收外部 PR，只收 issue——这不影响你自托管，但意味着遇到边界行为时，读源码比等上游合并快。</p>
+
+<p>把榜单变成策略是个好主意。前提是记得：榜单是数据，路由是承诺，两者之间还隔着一个版本化的目录。</p>""",
+    "related": [("多智能体编排的真实成本", "blog/multi-agent-orchestration-2026/"), ("用预算守卫挡住 token 耗尽攻击", "blog/bla-token-budget-exhaustion-2026/"), ("DeepSeek 应用 API 的参数陷阱", "blog/deepseek-app-api-tool-orchestration-2026/")],
+},
+{
     "slug": "perplexity-bedrock-agent-attack-2026",
     "category": "security",
     "date": "2026-12-03",
