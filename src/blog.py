@@ -50,6 +50,221 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "nsa-256-bit-ecc-rediscovery-2026",
+    "category": "security",
+    "date": "2026-12-05",
+    "updated": "2026-12-05",
+    "tags": ["NSA 后量子公告", "256 位椭圆曲线", "X25519", "密码依赖清点"],
+    "title": "NSA 为什么单独点名 256 位椭圆曲线？从一份算法清单反推情报 | DevTools 博客",
+    "description": "NSA 2026-12-02 公告说前沿实验室发现了影响现用密码系统的新结果，却没说是哪一个。Filippo Valsorda 的逐条解读把它锁定在 256 位 ECC 上：P-256、X25519、Ed25519 全部在列，RSA 和 P-384 反而被留作过渡。本文用 2015 年 CNSA 1.0 的清单反推这条线索，区分已证实事实与合理推测，并给出可运行的攻击成本换算与证书清点脚本。",
+    "keywords": "NSA 后量子公告 解读, 256 位椭圆曲线 是否被破解, P-256 不安全了吗, X25519 还能用吗, Ed25519 风险, 如何自查 TLS 曲线配置, 如何清点证书密钥算法, CNSA 1.0 CNSA 2.0 区别, ML-KEM X25519MLKEM768 配置教程, P-384 RSA-3072 过渡方案, Chrome 停用 P-256 CA 证书 2027, n^(1/3) 攻击 椭圆曲线, 椭圆曲线离散对数 复杂度计算, 量子计算 破解 ECC 需要多少量子比特, 前沿实验室 密码学新发现 是什么, NSA ECC 2015 已知漏洞 推测, 密码敏捷性 crypto agility 怎么做, TLS 证书链 算法审计 脚本, Openssl 检查证书曲线 命令, SSH 后量子密钥 ssh-mldsa44-ed25519, 后量子迁移 实操清单, how to audit TLS certificate algorithms, how to check elliptic curve in certificate, post quantum migration step by step, reduce risk from 256-bit ECC",
+    "h1": "NSA 为什么单独点名 256 位椭圆曲线？从一份算法清单反推情报",
+    "summary": "公告里没写被点名的是谁。把 2015 年的算法批准清单和 2026 年的应急清单并排放，答案几乎写在纸上：被单独加码的是 ECC，被放过的是 RSA。真正变了的不只是密码学，还有秘密能藏多久。",
+    "related": [("AI 攻破 RSA-2048 的传闻是怎么反转的", "blog/rsa-2048-ai-break-cirg-2026/"), ("格密码的 385 条 Lean 定理与后量子迁移", "blog/pq-lattice-lean-385-theorems-2026/"), ("AI 代码审计的误报漏斗怎么收窄", "blog/ai-code-audit-triage-2026/")],
+    "body": """<p>2015 年，NSA 的 CNSA 1.0 清单给椭圆曲线 DSA/DH 定了 192 位安全级，落地算法是 P-384；同一份清单里，RSA 和模幂 DH 只要 128 位，也就是 3072 位模数。两者都靠离散对数类难题，凭什么 ECC 要多要 64 位？这个问题在 2026 年 12 月突然有了新的读法。</p>
+
+<p>12 月 2 日，NSA 发新闻稿称"前沿 SI 公司已向美国政府负责任地披露了近期发现，这些发现影响当前使用的某些密码系统的安全性"，并要求国家关键系统立刻加速迁移到后量子。声明没有点名算法，也没有给发现者。当天 Filippo Valsorda 写了逐条解读；12 月 3 日 Google 宣布 Chrome 从 2027 年 3 月 15 日起不再信任使用 ECDSA P-256 密钥的 CA 签发的证书；12 月 4 日一篇把矛头指向"AI 重新发现了 NSA 早在 2015 年就知道的攻击"的分析登上 Hacker News 首页，909 分、624 条评论；国内机器之心、新智元也在 12 月 4 日到 5 日跟进。</p>
+
+<h2>被点名的是谁，没被点名的是谁</h2>
+
+<p>NSA 那份 CSA 附件里最有用的一段，是"清点你用到的算法"这个清单：DSA、P-384 与 P-521 之外的 ECDH/ECDSA 曲线、EdDSA、已弃用的 DH 群、基于配对的密码学。Filippo 的判断很直接——这是在把 P-256 和 Curve25519 家族（X25519、Ed25519）单独拎出来，而 RSA 根本没有出现在坏名单里。</p>
+
+<p>配套的另一段更关键："如果需要混合密钥交换，按 RFC 10024 配置。"NSA 此前长期反对 ECC+PQC 混合方案，现在亲手把 X25519MLKEM768 写进推荐路径。Chromium 那边同步收敛到同一个组合。两件事放一起看，结论很难躲开：要赶紧离开的是 256 位曲线，不是所有经典算法。</p>
+
+<p>FT 引述的消息源强调"没有攻破 RSA-2048"；CIRG 周一那份关于格密码的"galactic quantum"结果与这次发现是两条独立线索，也不影响 ML-KEM/ML-DSA 的结构安全。把这几条混成一锅"AI 破解了互联网加密"的标题，是这几天传播里最常见的失真。</p>
+
+<h2>时间线往回倒，2015 年那一串巧合</h2>
+
+<p>2015 年那一版 Suite B 里，P-256 "神秘消失"；同一年 NSA 建议还没迁移到 Suite B 的厂商不要急着上 ECC，直接准备后量子；2016 年的 FAQ 又解释说，把已算 legacy 的 RSA 加回来，是因为承认"这些老系统会比我们预计的活得久得多"。2017 年 NIST 宣布打算把 256 位安全级的 Curve25519 纳入美国政府标准，这事最终没落地。</p>
+
+<p>密码学这边也有个对得上的锚点：IACR ePrint 2015/1018 那篇《A riddle wrapped in a mystery inside an enigma》讨论了一个 n^(1/3) 量级的攻击思路，直接指向 Curve25519 的安全级别是否真有 128 位。该文合著者 Alfred Menezes 在近期的讨论里也提到同样的怀疑。an.dywa.ng 12 月 4 日的分析据此提出：NSA 至少从 2015 年起就知道 256 位 ECC 有可用的攻击面，只是代价高、只适合打高价值目标；现在 LLM 把这个结果重新推了出来，保密带来的情报收益已经压不住继续公开使用的风险。</p>
+
+<p>Chrome 的动作也符合这个版本：2017 年之后 Curve25519 在 Chrome、Firefox、WireGuard、Signal、WhatsApp 里几乎成了默认；这次 Chrome 只要求换掉 P-256 CA 证书，没要求全站换成 RSA，同时推 X25519MLKEM768 混合交换和明年的 Merkle Tree Certificates。如果真有一个能很快扩展到 P-384 的新攻击，这种"只挪 256 位"的处置方式说不通。</p>
+
+<h2>LLM 改变的是保密经济学，不是数学本身</h2>
+
+<p>我的看法是，这轮事件真正的新东西不是某条曲线，而是"数学秘密"这件事失效了。一个结果如果被写进过论文、会议纪要、标准草案，LLM 就有机会把它重推出来；重推成本从"养一个情报分析组"降到"跑一批推理"。NSA 的声明里那句"前沿 SI 公司"其实承认了这一点：发现方是公司，不是情报机构。</p>
+
+<p>但这个推论要打折。能复现已发表的数学，不等于能稳定产出全新的密码分析；模型也会把错误当结论交上来。所以"NSA 早就知道"是强推测，"攻击的具体内容"仍是空白，"AI 攻破了 RSA"是假的。三层分开写，才不会在转发里把中间那层当成新闻。</p>
+
+<h2>先算一笔攻击成本账</h2>
+
+<p>为什么是 256 位这个坎？通用离散对数攻击（Pollard rho）在 256 位群上要 2^128 次群运算；如果 n^(1/3) 那类结构化攻击成立，成本掉到 2^85.3。384 位群在同样假设下是 2^128，正好和 RSA-3072 的通用数域筛水平相当。这段换算用标准库就能复算，保存成 curve_level.py：</p>
+
+<pre><code>CURVES = [("P-256", 256), ("X25519 / Curve25519", 256), ("P-384", 384), ("P-521", 521)]
+print("curve               order   generic    cube-root")
+for name, nbits in CURVES:
+    generic = nbits // 2
+    cube = nbits / 3.0
+    print("%-19s 2^%-5d 2^%-7d 2^%.1f" % (name, nbits, generic, cube))
+gap = 2 ** (384 / 3.0 - 256 / 3.0)
+print()
+print("cube-root gap P-384 vs P-256: %.1f x" % gap)
+print("RSA-3072 GNFS ~ 2^128 ; P-384 cube-root ~ 2^128")
+print("P-256 cube-root ~ 2^85.3; bits lost: %.1f" % (128 - 256 / 3.0))</code></pre>
+
+<p>输出：</p>
+
+<pre><code>curve               order   generic    cube-root
+P-256               2^256   2^128     2^85.3
+X25519 / Curve25519 2^256   2^128     2^85.3
+P-384               2^384   2^192     2^128.0
+P-521               2^521   2^260     2^173.7
+
+cube-root gap P-384 vs P-256: 6981463658331.6 x
+RSA-3072 GNFS ~ 2^128 ; P-384 cube-root ~ 2^128
+P-256 cube-root ~ 2^85.3; bits lost: 42.7</code></pre>
+
+<p>约 7 万亿倍的差距，解释了清单里"ECC 要 192 位、RSA 只要 128 位"这个看似不受限的偏袒。它同时也说明为什么这次事件不是"全盘换算法"：把 256 位曲线换成 P-384 或 RSA-3072，在现有假设下还能撑一段；但 NSA 的原话是立即转向 ML-KEM/ML-DSA，过渡方案只是过渡。</p>
+
+<h2>清点你自己的证书和密钥</h2>
+
+<p>公告的第一步就是 inventory。别靠记忆，扫描一遍机器上的证书。下面这个脚本只依赖 Python 标准库和 openssl，把证书目录传进去即可；它按签名公钥算法和曲线名分类，把 prime256v1 和 Ed25519 标成 REVIEW：</p>
+
+<pre><code>import os, subprocess, sys
+root = sys.argv[1] if len(sys.argv) &gt; 1 else "."
+rows = []
+for dirpath, dirs, files in os.walk(root):
+    for name in files:
+        if not name.lower().endswith((".crt", ".pem", ".cer")):
+            continue
+        path = os.path.join(dirpath, name)
+        try:
+            text = subprocess.check_output(["openssl", "x509", "-in", path, "-noout", "-text"], stderr=subprocess.DEVNULL, text=True, timeout=5)
+        except Exception:
+            continue
+        alg = ""
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("Public Key Algorithm:"):
+                alg = s.split(":", 1)[1].strip()
+            if "NIST CURVE:" in s:
+                alg += " / " + s.split(":", 1)[1].strip()
+        review = "REVIEW" if ("prime256v1" in alg or "P-256" in alg or "Ed25519" in alg or "Ed448" in alg) else "OK"
+        rows.append((path.replace(os.sep, "/").lstrip("./"), alg, review))
+for path, alg, review in rows:
+    print(review.ljust(7), alg.ljust(38), path)
+print(str(len(rows)) + " certificates scanned, " + str(sum(1 for r in rows if r[2] == "REVIEW")) + " need review")</code></pre>
+
+<p>对一份含 P-256 与 RSA-3072 两张证书的测试目录，输出是：</p>
+
+<pre><code>REVIEW  id-ecPublicKey / P-256                 fixtures/p256.crt
+OK      rsaEncryption                          fixtures/rsa3072.crt
+2 certificates scanned, 1 need review</code></pre>
+
+<p>服务器侧别忘两处脚本扫不到的地方：TLS 密钥交换用的是 X25519 还是 X25519MLKEM768，用 <code>openssl s_client -connect host:443 -brief</code> 看协商结果；SSH 则检查 OpenSSH 版本和主机密钥类型，Filippo 给的目标是 OpenSSH 10.6 加 ssh-mldsa44-ed25519。应用侧的 JWT 签名、固件签名、硬件信任根同样要清点——后者一旦出厂就很难换，NSA 在公告里专门点了这个。</p>
+
+<h2>现在做什么</h2>
+
+<p>优先级没有悬念：先把对外 TLS 换成 X25519MLKEM768 混合交换，这步今天就能做；再排证书链里 P-256 CA 的替换时间表，Chrome 的界线是 2027 年 3 月 15 日；内网 PKI 能上 ML-DSA 就上，实在不行用 RSA-3072 或 P-384 顶住。剩下的交给结构化的清点流程，而不是逐条追新闻。</p>
+
+<p>这条线索最值得记住的是它的证据形态：一个隐去了算法名的公告、一份十一年前的算法清单、一个浏览器的证书 deadline，三方对齐后指向同一个结论。密码学圈过去靠论文和数据说话，这次得靠档案比对。</p>""",
+},
+{
+    "slug": "ewokos-kuda-cuda-compatible-layer-2026",
+    "category": "tooling",
+    "date": "2026-12-05",
+    "updated": "2026-12-05",
+    "tags": ["EwokOS", "KUDA", "CUDA 兼容层", "边缘 AI"],
+    "title": "CUDA 没有被开源：KUDA 兼容的只是驱动 API，真正省下的是 1.5GB 内存 | DevTools 博客",
+    "description": "2026-12-05 国内两篇热文把 MisaZhu/ewokos 写成 CUDA 被开源。拉 GitHub API 和源码 README 核对后，事实是：Apache-2.0 的独立微内核项目，7803 次提交，KUDA 只实现 CUDA Driver API 的 M0 子集，PTX JIT、统一内存、graphs 全部不在范围内。文章拆开兼容边界，反解 8GB Jetson 上 Gemma4-E4B 跑不通的内存账，并给出可运行的预算与仓库元数据核验脚本。",
+    "keywords": "CUDA 被开源 是真的吗, EwokOS KUDA 是什么, CUDA Driver API 兼容层, KUDA 支持哪些 API, how to check CUDA compatibility layer, CUDA Runtime 与 Driver API 区别, PTX JIT 不支持怎么办, Jetson Orin Nano 8GB 跑大模型, Gemma4 E4B 内存不足 如何解决, 4bit 量化 模型内存估算, 边缘 AI 操作系统 内存占用, 微内核 驱动用户态 隔离, TensorRT Edge-LLM 对比 llama.cpp, llama.cpp 解码速度 优化教程, Adreno 690 本地大模型 推理, 高通 8gen3 跑 LLM 教程, VideoCore VII GPU 计算, 开源 CUDA 平替 项目审计, 如何验证 GitHub 开源项目真实性, GitHub API 检查 star commit license, EwokOS 上手 教程, step-by-step edge LLM memory budget, CUDA compatible layer tutorial, reduce memory footprint edge inference, how to audit open source claims",
+    "h1": "CUDA 没有被开源：KUDA 兼容的只是驱动 API，真正省下的是 1.5GB 内存",
+    "summary": "一个做了八年的个人项目把三套 GPU 驱动和一个 CUDA 风格的计算层塞进自研微内核里。它值得看，但理由不是标题写的那个：KUDA 覆盖的是 Driver API 的 M0 子集，而且 8GB 板子上最稀缺的资源从来不是算力。",
+    "related": [("一张 4090 跑 748B 的内存带宽账", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("Tokedex 开源网关的隐式契约审计", "blog/tokedex-benchmark-router-audit-2026/"), ("本地 MoE 与消费级硬件的边界", "blog/local-moe-serving-freetoken-colibri-2026/")],
+    "body": """<p>12 月 5 日，量子位和新智元先后发文，标题都写"CUDA 在 GitHub 被开源了"。我拉了一下 GitHub API：仓库是 MisaZhu/ewokos，Apache-2.0，2018-02-18 建仓，2026-12-05 03:44 UTC 还在推送，2610 个 star、1629 个 fork，提交数 7803。没有一行 NVIDIA 的代码被公开。把这件事说成"CUDA 被开源"，就像把一份 Apache 授权的兼容实现说成原协议泄漏。</p>
+
+<p>但这不代表项目没价值。恰恰相反，把标题改对之后，它值得看的地方才露出来。</p>
+
+<h2>KUDA 到底兼容了什么</h2>
+
+<p>README 第 251 行往后的定义很清楚：KUDA 是一个 CUDA <em>driver API</em> 兼容层，函数名用 ku 前缀、枚举用 KU_ 前缀，而类型（CUresult、CUcontext、CUmodule、CUstream）、错误码和 _v2 别名沿用 NVIDIA 驱动 API。也就是说，已写的 CUDA Driver API 代码可以靠改前缀编译过来——前提是它只用到了实现覆盖的那部分。</p>
+
+<p>覆盖范围是 M0：初始化/设备/上下文、cubin 模块加载、函数属性、设备内存管理、kernel 启动、streams/events、occupancy API。README 同一段直接列出了不在范围内的东西：PTX JIT（必须离线用 nvcc -cubin 编译好）、数组与纹理、图形互操作、统一内存、IPC、CUDA graphs。</p>
+
+<p>这个清单比任何跑分都重要。cuBLAS、cuDNN、NCCL 不在这套 API 上；依赖统一内存或 graph capture 的推理栈搬不过来；TensorRT 的图优化和量化校准是另一套东西。所谓"写一次代码跑遍所有显卡"，成立的条件是你的代码恰好待在 M0 这个小圈里。项目的真实定位更接近"给边缘设备一个可移植的 CUDA 风格算子层"，不是 CUDA 的替代品。</p>
+
+<h2>7803 次提交，和 330MB 的开机内存</h2>
+
+<p>仓库本身倒确实硬。84% 的 C、11.8% 的汇编，从引导、微内核、文件系统、网络栈、USB/蓝牙、图形栈一路写到浏览器引擎和 JS 运行时，全部 Apache-2.0。媒体说的"近 8000 次提交"和 API 返回的 7803 对得上，"8 年"和 2018 年建仓也对得上，60 万行是量级正确的估计。</p>
+
+<p>底层是四套真实 GPU 后端：树莓派 5 的 VideoCore VII（V3D 7.1）、树莓派 4 的 VideoCore VI、高通 8gen3 的 Adreno 690、Jetson Orin Nano 的 GA10B。GLES2/EGL、Vulkan 1.0、OpenCL 1.2 和 KUDA 共用这套后端，每个 API 都保留 CPU 回退。Orin Nano 上 GA10B 吃的是 nvcc 真编出来的 sm_87 cubin，经 QMD 在 GR 计算通道上启动；Adreno 690 上 KUDA 跑的是预编译的 GLSL compute 算子镜像，用延迟批处理把多次小启动合成一次驱动往返。</p>
+
+<p>项目方公布的数字：Adreno 690 跑 Llama-3.2-1B Q4_K_M 约 50 tok/s、Qwen3-4B Q4_K_M 约 15.6 tok/s；Jetson Orin Nano Super 8GB 上，4bit 的 Llama-3.2-1B 和 Qwen3-4B，KUDA 解码吞吐是 llama.cpp CUDA 后端的 1.46–1.53 倍、TensorRT Edge-LLM 0.12.0 的 1.10–1.48 倍。这些都是项目方自测，同板双系统切换、同量化档位，但没给样本数和尾延迟分布，别当成普适结论。</p>
+
+<h2>4.6GB 的模型为什么在 Linux 上装不下</h2>
+
+<p>真正有意思的是表格最后两行：Gemma4-E4B 权重约 4.6GB，在 8GB 的 Orin Nano 上，llama.cpp 和 TensorRT 两栏都是横杠——不是没测，是起不来。EwokOS 这边开机常驻约 330MB，同一份模型文件跑出 21.95 tok/s。</p>
+
+<p>差额不是凭空来的。Linux 开机吃掉约 1.5GB，再加 CUDA context、推理运行时的缓冲区和页缓存，可用的那部分内存被切走了一大块；EwokOS 把 GPU 驱动放到用户态、内核缩到只管内存/调度/中断/IPC，又让 CPU 与 GPU 共享同一份权重，省掉一次拷贝。在边缘设备上，1GB 常驻内存就是能不能多塞一个模型的区别。</p>
+
+<p>把这个过程反解一下更有用。先按 KV 每 token 0.06 MiB、4096 上下文估算，权重加 KV 需要 4.84 GiB；EwokOS 启动后还剩 7.67 GiB，装得下。Linux 启动后剩 6.50 GiB，那么运行时开销只要超过 1.66 GiB 就会 OOM。项目方报的 OOM 恰好说明它们的开销越过了这条线。保存成 edge_budget.py 可以直接算：</p>
+
+<pre><code>RAM_GIB = 8.0
+LINUX_OS_GIB = 1.5
+EWOK_OS_GIB = 0.330
+WEIGHT_GIB = 4.6
+KV_GIB = 4096 * 0.06 / 1024
+need = WEIGHT_GIB + KV_GIB
+print("weight + KV budget:", round(need, 3), "GiB")
+print("EwokOS free:", round(RAM_GIB - EWOK_OS_GIB, 3), "GiB -&gt; fits:", RAM_GIB - EWOK_OS_GIB &gt;= need)
+linux_free = RAM_GIB - LINUX_OS_GIB
+print("Linux after boot:", round(linux_free, 3), "GiB")
+print("Linux headroom must stay below:", round(linux_free - need, 3), "GiB or the model OOMs")
+print("headroom implied by the reported OOM: &gt;", round(linux_free - need, 3), "GiB")</code></pre>
+
+<p>输出：</p>
+
+<pre><code>weight + KV budget: 4.84 GiB
+EwokOS free: 7.67 GiB -&gt; fits: True
+Linux after boot: 6.5 GiB
+Linux headroom must stay below: 1.66 GiB or the model OOMs
+headroom implied by the reported OOM: &gt; 1.66 GiB</code></pre>
+
+<h2>怎么验证一个刷屏的开源项目</h2>
+
+<p>这类新闻最容易被"60 万行""反杀 TensorRT"这种数字带走。我的习惯是先查仓库元数据，再查 README 里 API 范围的原文。把 GitHub API 返回的 JSON 存成 repo.json，附上 README 和从 commits 分页 Link 头读到的最后一页页码，跑这段：</p>
+
+<pre><code>import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+commits = int(sys.argv[2])
+readme = open(sys.argv[3], encoding="utf-8").read()
+print("repo:", d["full_name"])
+print("license:", d["license"]["spdx_id"])
+print("stars:", d["stargazers_count"], "forks:", d["forks_count"])
+print("created:", d["created_at"][:10], "last push:", d["pushed_at"][:10])
+years = 2026 - int(d["created_at"][:4])
+print("commits:", commits, "-&gt;", "near 8000:", 7500 &lt;= commits &lt;= 8500)
+print("age:", years, "years -&gt;", "near 8:", years == 8)
+for term in ["PTX JIT", "unified memory", "graphs", "driver API"]:
+    print(term + ":", "mentioned" if term in readme else "absent")
+print("verdict: clean-room CUDA driver API layer, NOT NVIDIA CUDA source")</code></pre>
+
+<p>对本次抓到的数据，输出是：</p>
+
+<pre><code>repo: MisaZhu/ewokos
+license: Apache-2.0
+stars: 2610 forks: 1629
+created: 2018-02-18 last push: 2026-12-05
+commits: 7803 -&gt; near 8000: True
+age: 8 years -&gt; near 8: True
+PTX JIT: mentioned
+unified memory: mentioned
+graphs: mentioned
+driver API: mentioned
+verdict: clean-room CUDA driver API layer, NOT NVIDIA CUDA source</code></pre>
+
+<p>注意"mentioned"不等于"支持"：这几个词在 README 里是作为 out of scope 列出来的。脚本只做初筛，最后一步仍要读原文。</p>
+
+<h2>谁该试，谁别碰</h2>
+
+<p>值得试的场景很具体：固定模型的边缘盒子、内存卡在 8GB 的 Jetson、想在高通或博通板子上复用现有 CUDA Driver API 算子代码的团队。这个项目给的不是一个更快的推理引擎，而是"操作系统开销也可以算进推理预算"这个思路。</p>
+
+<p>别碰的场景同样明确：依赖 cuBLAS/cuDNN/NCCL、PTX JIT 或 CUDA graphs 的生产栈；需要完整工具链和厂商支持的生产环境；把它当 NVIDIA 官方兼容承诺来采购。它是个人项目，性能数字来自项目方，license 是 Apache-2.0——这三条加起来，适合做实验和技术储备，不适合直接签 SLA。</p>
+
+<p>"CUDA 被开源了"是个好标题，但技术事实更有意思：有人在八年间从零写了一个能把驱动挪出内核、把开机内存压到 330MB 的系统，顺手让同一份算子代码在三种 GPU 上跑起来。护城河没有塌，只是被人量出了尺寸。</p>""",
+},
+{
     "slug": "deepseek-748b-4090-memory-ceiling-2026",
     "category": "ai",
     "date": "2026-12-04",

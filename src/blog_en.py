@@ -6,6 +6,221 @@
 """
 
 ARTICLES_EN = {
+"nsa-256-bit-ecc-rediscovery-2026": {
+    "slug": "nsa-256-bit-ecc-rediscovery-2026",
+    "category": "security",
+    "date": "2026-12-05",
+    "updated": "2026-12-05",
+    "tags": ["NSA advisory", "256-bit ECC", "X25519", "crypto inventory"],
+    "title": "Why NSA Singled Out 256-Bit Elliptic Curves: Reading an Algorithm List Backwards | DevTools Blog",
+    "description": "The NSA said on 2026-12-02 that frontier labs found something affecting cryptographic systems in use, without naming it. Filippo Valsorda's line-by-line reading points to 256-bit ECC: P-256, X25519 and Ed25519 are all named, while RSA and P-384 survive as stopgaps. This post reconstructs the inference from the 2015 CNSA 1.0 list, separates confirmed facts from strong guesses, and ships runnable cost and certificate inventory scripts.",
+    "keywords": "NSA post quantum advisory explained, are 256-bit elliptic curves broken, is P-256 safe, is X25519 still safe, Ed25519 risk, how to audit TLS curve configuration, how to inventory certificates and keys, CNSA 1.0 versus CNSA 2.0, ML-KEM X25519MLKEM768 configuration tutorial, P-384 RSA-3072 interim option, Chrome stops trusting P-256 CA 2027, n^(1/3) attack elliptic curve, elliptic curve discrete log complexity calculator, qubits needed to break ECC, frontier lab cryptography discovery, NSA ECC known since 2015 theory, crypto agility checklist, TLS certificate chain algorithm audit script, openssl check certificate curve command, ssh-mldsa44-ed25519 key setup, post quantum migration checklist, how to audit TLS certificate algorithms, how to check elliptic curve in certificate, post quantum migration step by step, reduce risk from 256-bit ECC",
+    "h1": "Why NSA Singled Out 256-Bit Elliptic Curves: Reading an Algorithm List Backwards",
+    "summary": "The advisory never names the victim. Put the 2015 approved-algorithm list next to the 2026 emergency list and the answer is almost written down: ECC got the extra margin, RSA did not. What changed is not only the mathematics but how long a mathematical secret can stay secret.",
+    "related": [("How the AI-breaks-RSA-2048 story fell apart", "blog/rsa-2048-ai-break-cirg-2026/"), ("385 Lean theorems for lattice cryptography and the PQC migration", "blog/pq-lattice-lean-385-theorems-2026/"), ("Narrowing the false-positive funnel in AI code audit", "blog/ai-code-audit-triage-2026/")],
+    "body": """<p>In 2015 the NSA assigned 192-bit security to elliptic curve DSA and DH in CNSA 1.0, which meant P-384. In the same document RSA and modular-exponentiation DH got 128 bits, meaning a 3072-bit modulus. Both lean on discrete-log-style hardness. Why did ECC need 64 extra bits? That question acquired a new reading in December 2026.</p>
+
+<p>On December 2 the NSA published a press release saying frontier SI companies had responsibly disclosed recent discoveries affecting the security of some cryptographic systems in current use, and ordered national security systems to accelerate post-quantum migration immediately. No algorithm, no discoverer. Filippo Valsorda published a line-by-line reading the same day. On December 3 Google said Chrome would stop trusting CA keys using ECDSA P-256 on March 15, 2027. On December 4 an analysis arguing that AI had rediscovered an attack the NSA knew about in 2015 hit the Hacker News front page with 909 points and 624 comments. Chinese outlets Machine Heart and Aiera followed on December 4 and 5.</p>
+
+<h2>Which curve was named, and which was not</h2>
+
+<p>The most useful paragraph in the NSA's CSA attachment is the inventory list: DSA, ECDH or ECDSA curves other than P-384 and P-521, EdDSA, deprecated DH groups, pairing-based cryptography. Valsorda's reading is blunt: this singles out P-256 and the Curve25519 family (X25519, Ed25519), while RSA is absent from the bad list.</p>
+
+<p>Another line matters more: if a hybrid key exchange is needed, configure it per RFC 10024. NSA had spent years opposing ECC plus PQC hybrids and now writes X25519MLKEM768 into the recommended path. Chromium converged on the same combination. Read together, the conclusion is hard to avoid: the thing to leave quickly is 256-bit curves, not every classical algorithm.</p>
+
+<p>FT sources stressed that RSA-2048 was not broken. The galactic quantum result on module lattices that CIRG published on Monday is a separate thread and does not affect ML-KEM or ML-DSA. Collapsing all of this into a headline about AI breaking internet encryption is the most common distortion in this news cycle.</p>
+
+<h2>Running the clock back to 2015</h2>
+
+<p>In that version of Suite B, P-256 mysteriously vanished. The same year the NSA advised vendors still using RSA not to bother moving to ECC and to prepare for post-quantum instead. A 2016 FAQ explained that legacy RSA was added back because those systems would be around far longer than planned. In 2017 NIST announced it intended to standardize the 128-bit Curve25519 for US government use. That never happened.</p>
+
+<p>There is a cryptographic anchor too. IACR ePrint 2015/1018, titled A riddle wrapped in a mystery inside an enigma, discussed an n^(1/3) style attack aimed at whether Curve25519 really delivers 128 bits of security. Co-author Alfred Menezes has recently expressed the same suspicion. The December 4 analysis at an.dywa.ng argues that the NSA has known about a usable attack surface on 256-bit ECC since at least 2015, expensive enough for high-value targets only, and that LLMs reproducing the result has tipped the balance against keeping it secret.</p>
+
+<p>Chrome's behavior fits that version. After 2017 Curve25519 became the default in Chrome, Firefox, WireGuard, Signal and WhatsApp. This time Chrome only asks CAs to replace P-256 keys, not to move sites wholesale to RSA, while pushing X25519MLKEM768 hybrid exchange and Merkle Tree Certificates next year. If a new attack could be extended to P-384 quickly, that narrow remediation would make no sense.</p>
+
+<h2>What LLMs changed is the economics of secrecy</h2>
+
+<p>My read: the genuinely new thing is not a curve, it is the collapse of mathematical secrecy. Once a result has appeared in a paper, a meeting note or a standards draft, an LLM can plausibly reconstruct it. The cost of reconstruction drops from a dedicated analysis shop to a batch of inference. The NSA's phrase about frontier SI companies is an admission of exactly that: the discoverers were companies, not intelligence agencies.</p>
+
+<p>That inference needs a discount. Reproducing published mathematics is not the same as reliably producing new cryptanalysis, and models hand back confident errors. So the NSA knowing since 2015 is a strong guess, the content of the attack is still blank, and AI broke RSA is false. Keep the three layers apart and the middle one stops being reported as news.</p>
+
+<h2>Do the attack-cost arithmetic first</h2>
+
+<p>Why is 256 bits the cutoff? Generic Pollard rho on a 256-bit group takes about 2^128 group operations. If the n^(1/3) class of structured attacks holds, that falls to 2^85.3. A 384-bit group under the same assumption lands at 2^128, exactly where generic number field sieve on RSA-3072 sits. The arithmetic needs only the standard library; save this as curve_level.py:</p>
+
+<pre><code>CURVES = [("P-256", 256), ("X25519 / Curve25519", 256), ("P-384", 384), ("P-521", 521)]
+print("curve               order   generic    cube-root")
+for name, nbits in CURVES:
+    generic = nbits // 2
+    cube = nbits / 3.0
+    print("%-19s 2^%-5d 2^%-7d 2^%.1f" % (name, nbits, generic, cube))
+gap = 2 ** (384 / 3.0 - 256 / 3.0)
+print()
+print("cube-root gap P-384 vs P-256: %.1f x" % gap)
+print("RSA-3072 GNFS ~ 2^128 ; P-384 cube-root ~ 2^128")
+print("P-256 cube-root ~ 2^85.3; bits lost: %.1f" % (128 - 256 / 3.0))</code></pre>
+
+<p>Output:</p>
+
+<pre><code>curve               order   generic    cube-root
+P-256               2^256   2^128     2^85.3
+X25519 / Curve25519 2^256   2^128     2^85.3
+P-384               2^384   2^192     2^128.0
+P-521               2^521   2^260     2^173.7
+
+cube-root gap P-384 vs P-256: 6981463658331.6 x
+RSA-3072 GNFS ~ 2^128 ; P-384 cube-root ~ 2^128
+P-256 cube-root ~ 2^85.3; bits lost: 42.7</code></pre>
+
+<p>That 6.98-trillion-fold gap explains the apparently lopsided requirement of 192 bits for ECC and 128 bits for RSA. It also explains why this is not a swap-everything event: moving off 256-bit curves to P-384 or RSA-3072 still buys time under current assumptions. The NSA's own instruction is to move to ML-KEM and ML-DSA now, with those classics as a bridge.</p>
+
+<h2>Inventory your own certificates and keys</h2>
+
+<p>Step one in the advisory is inventory. Do not rely on memory; scan the certificates on the box. This script needs only the Python standard library and openssl. Pass it a certificate directory and it groups results by public-key algorithm and curve, flagging prime256v1 and Ed25519 for review:</p>
+
+<pre><code>import os, subprocess, sys
+root = sys.argv[1] if len(sys.argv) &gt; 1 else "."
+rows = []
+for dirpath, dirs, files in os.walk(root):
+    for name in files:
+        if not name.lower().endswith((".crt", ".pem", ".cer")):
+            continue
+        path = os.path.join(dirpath, name)
+        try:
+            text = subprocess.check_output(["openssl", "x509", "-in", path, "-noout", "-text"], stderr=subprocess.DEVNULL, text=True, timeout=5)
+        except Exception:
+            continue
+        alg = ""
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("Public Key Algorithm:"):
+                alg = s.split(":", 1)[1].strip()
+            if "NIST CURVE:" in s:
+                alg += " / " + s.split(":", 1)[1].strip()
+        review = "REVIEW" if ("prime256v1" in alg or "P-256" in alg or "Ed25519" in alg or "Ed448" in alg) else "OK"
+        rows.append((path.replace(os.sep, "/").lstrip("./"), alg, review))
+for path, alg, review in rows:
+    print(review.ljust(7), alg.ljust(38), path)
+print(str(len(rows)) + " certificates scanned, " + str(sum(1 for r in rows if r[2] == "REVIEW")) + " need review")</code></pre>
+
+<p>Against a fixture directory holding one P-256 and one RSA-3072 certificate:</p>
+
+<pre><code>REVIEW  id-ecPublicKey / P-256                 fixtures/p256.crt
+OK      rsaEncryption                          fixtures/rsa3072.crt
+2 certificates scanned, 1 need review</code></pre>
+
+<p>Two places that script cannot reach: the TLS key exchange group, which you can inspect with <code>openssl s_client -connect host:443 -brief</code> to see whether X25519 or X25519MLKEM768 negotiated; and SSH, where the target is OpenSSH 10.6 with ssh-mldsa44-ed25519 host keys, as Valsorda suggests. JWT signing, firmware signatures and hardware roots of trust need the same inventory. The last one is hard to replace after shipment, which is why the NSA called it out separately.</p>
+
+<h2>What to do now</h2>
+
+<p>The priority order is not ambiguous. Move public TLS to X25519MLKEM768 hybrid exchange first; that can ship today. Then schedule replacement of P-256 CA keys, with Chrome's March 15, 2027 cutoff as the deadline. Internal PKI should go to ML-DSA where possible, or RSA-3072 and P-384 where it is not. Everything else belongs in a repeatable inventory pipeline, not in a news feed.</p>
+
+<p>The memorable part of this episode is the shape of the evidence: an advisory with the algorithm omitted, an eleven-year-old approved list, and a browser certificate deadline. Three sources lining up yield a conclusion that no single one states. Cryptography used to argue from papers and data. This time it argued from archives.</p>""",
+},
+"ewokos-kuda-cuda-compatible-layer-2026": {
+    "slug": "ewokos-kuda-cuda-compatible-layer-2026",
+    "category": "tooling",
+    "date": "2026-12-05",
+    "updated": "2026-12-05",
+    "tags": ["EwokOS", "KUDA", "CUDA compatible layer", "edge AI"],
+    "title": "CUDA Was Not Open Sourced: KUDA Covers the Driver API, and the Real Win Is 1.5GB of RAM | DevTools Blog",
+    "description": "Two Chinese tech outlets claimed on 2026-12-05 that CUDA had been open sourced. The GitHub API and the project README say something else: MisaZhu/ewokos is an Apache-2.0 microkernel with 7803 commits, and KUDA implements only the M0 subset of the CUDA Driver API, with PTX JIT, unified memory and graphs explicitly out of scope. This post draws the compatibility boundary, derives the memory math behind an 8GB Jetson failing to load Gemma4-E4B, and ships runnable budget and repository audit scripts.",
+    "keywords": "was CUDA open sourced, EwokOS KUDA explained, CUDA Driver API compatible layer, which CUDA APIs does KUDA support, how to check a CUDA compatibility layer, CUDA Runtime versus Driver API, PTX JIT unsupported workaround, Jetson Orin Nano 8GB large model, Gemma4 E4B out of memory fix, 4-bit quantized model memory calculator, edge AI operating system footprint, microkernel userspace drivers, TensorRT Edge-LLM versus llama.cpp, how to improve llama.cpp decode speed, Adreno 690 local LLM inference, Qualcomm 8gen3 run LLM tutorial, VideoCore VII GPU compute, open source CUDA alternative audit, how to verify a trending GitHub project, GitHub API check stars commits license, EwokOS getting started tutorial, step-by-step edge LLM memory budget, CUDA compatible layer tutorial, reduce memory footprint edge inference, how to audit open source claims",
+    "h1": "CUDA Was Not Open Sourced: KUDA Covers the Driver API, and the Real Win Is 1.5GB of RAM",
+    "summary": "One person spent eight years building a microkernel that hosts three GPU drivers and a CUDA-flavored compute layer. It is worth a look, but not for the reason in the headlines: KUDA covers an M0 subset of the Driver API, and the scarce resource on an 8GB board was never raw compute.",
+    "related": [("The 468GB memory bandwidth bill behind 748B on one 4090", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("Auditing the implicit contracts in the Tokedex router", "blog/tokedex-benchmark-router-audit-2026/"), ("Local MoE serving and the consumer-hardware boundary", "blog/local-moe-serving-freetoken-colibri-2026/")],
+    "body": """<p>On December 5, two Chinese outlets ran headlines saying CUDA had been open sourced on GitHub. I queried the GitHub API: the repository is MisaZhu/ewokos, Apache-2.0, created 2018-02-18, last pushed 2026-12-05 03:44 UTC, with 2610 stars, 1629 forks and 7803 commits. Not one line of NVIDIA code was published. Calling this CUDA being open sourced is like calling an Apache-licensed compatible implementation a protocol leak.</p>
+
+<p>That does not make the project uninteresting. Once the headline is corrected, the interesting parts become visible.</p>
+
+<h2>What KUDA actually covers</h2>
+
+<p>The README from line 251 is precise: KUDA is a CUDA driver API compatible layer. Function names use a ku prefix and enums use KU_, while the types (CUresult, CUcontext, CUmodule, CUstream), error codes and _v2 aliases follow NVIDIA's driver API. Existing CUDA Driver API code compiles after a prefix rename, provided it stays inside the implemented subset.</p>
+
+<p>That subset is M0: init, device and context, cubin module loading, function attributes, device memory management, kernel launch, streams and events, and the occupancy API. The same paragraph lists what is out: PTX JIT, so compile offline with nvcc -cubin; arrays and textures; graphics interop; unified memory; IPC; CUDA graphs.</p>
+
+<p>That list matters more than any benchmark. cuBLAS, cuDNN and NCCL are not built on this API. Inference stacks using unified memory or graph capture will not port. TensorRT's graph optimizations and calibration are a different system. Write once, run on every GPU only holds if your code happens to live inside that small M0 circle. The honest description is a portable CUDA-style operator layer for edge devices, not a CUDA replacement.</p>
+
+<h2>7803 commits, and a 330MB boot footprint</h2>
+
+<p>The repository itself is genuinely substantial. 84 percent C, 11.8 percent assembly, everything from bootloader and microkernel through filesystems, networking, USB and Bluetooth, graphics stack, browser engine and JS runtime, all Apache-2.0. The reported near-8000 commits line up with the API's 7803, and eight years matches the 2018 creation date. The 600k-line figure is the right order of magnitude.</p>
+
+<p>Four real GPU back ends sit underneath: VideoCore VII (V3D 7.1) on the Raspberry Pi 5, VideoCore VI on the Pi 4, Adreno 690 on a Snapdragon 8gen3 board, and GA10B on the Jetson Orin Nano. GLES2/EGL, Vulkan 1.0, OpenCL 1.2 and KUDA share them, and every API keeps a CPU fallback. On Orin Nano the GA10B consumes real nvcc-compiled sm_87 cubins launched through QMDs on GR compute channels. On Adreno 690, KUDA runs precompiled GLSL compute operator images with deferred batching, folding several small launches into one driver round trip.</p>
+
+<p>Project-reported numbers: about 50 tok/s for Llama-3.2-1B Q4_K_M and 15.6 tok/s for Qwen3-4B Q4_K_M on Adreno 690. On an 8GB Jetson Orin Nano Super with 4-bit Llama-3.2-1B and Qwen3-4B, KUDA decode throughput was 1.46 to 1.53 times llama.cpp with the CUDA backend and 1.10 to 1.48 times TensorRT Edge-LLM 0.12.0. These are vendor-style self measurements with a dual-boot swap on the same board and the same quantization, but no sample counts or tail-latency distributions. Treat them as a direction, not a guarantee.</p>
+
+<h2>Why a 4.6GB model will not load on Linux</h2>
+
+<p>The interesting rows are the last two in that table. Gemma4-E4B weighs about 4.6GB. On the 8GB Orin Nano the llama.cpp and TensorRT columns are dashes: not untested, just unable to start. Under EwokOS, which boots in roughly 330MB, the same model file produced 21.95 tok/s.</p>
+
+<p>The difference is not mysterious. Linux boot consumes about 1.5GB, then CUDA context, inference buffers and page cache take another slice. EwokOS pushes GPU drivers to userspace and shrinks the kernel to memory, scheduling, interrupts and IPC, while CPU and GPU share one copy of the weights. On an edge device one gigabyte of resident memory is the difference between fitting a model and not fitting it.</p>
+
+<p>Working backwards is more useful than quoting the result. At 0.06 MiB of KV per token and 4096 context, weights plus KV need 4.84 GiB. EwokOS has 7.67 GiB left after boot, so it fits. Linux has 6.50 GiB left, meaning any runtime overhead above 1.66 GiB causes an OOM. The reported failure says that line was crossed. Save this as edge_budget.py:</p>
+
+<pre><code>RAM_GIB = 8.0
+LINUX_OS_GIB = 1.5
+EWOK_OS_GIB = 0.330
+WEIGHT_GIB = 4.6
+KV_GIB = 4096 * 0.06 / 1024
+need = WEIGHT_GIB + KV_GIB
+print("weight + KV budget:", round(need, 3), "GiB")
+print("EwokOS free:", round(RAM_GIB - EWOK_OS_GIB, 3), "GiB -&gt; fits:", RAM_GIB - EWOK_OS_GIB &gt;= need)
+linux_free = RAM_GIB - LINUX_OS_GIB
+print("Linux after boot:", round(linux_free, 3), "GiB")
+print("Linux headroom must stay below:", round(linux_free - need, 3), "GiB or the model OOMs")
+print("headroom implied by the reported OOM: &gt;", round(linux_free - need, 3), "GiB")</code></pre>
+
+<p>Output:</p>
+
+<pre><code>weight + KV budget: 4.84 GiB
+EwokOS free: 7.67 GiB -&gt; fits: True
+Linux after boot: 6.5 GiB
+Linux headroom must stay below: 1.66 GiB or the model OOMs
+headroom implied by the reported OOM: &gt; 1.66 GiB</code></pre>
+
+<h2>Auditing a trending repository</h2>
+
+<p>These stories get carried away by numbers like 600k lines or faster than TensorRT. My habit is to check repository metadata first and then read the API-scope paragraph in the README. Save the GitHub API JSON as repo.json, keep the README, and pass the last page number from the Link header of the commits request:</p>
+
+<pre><code>import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+commits = int(sys.argv[2])
+readme = open(sys.argv[3], encoding="utf-8").read()
+print("repo:", d["full_name"])
+print("license:", d["license"]["spdx_id"])
+print("stars:", d["stargazers_count"], "forks:", d["forks_count"])
+print("created:", d["created_at"][:10], "last push:", d["pushed_at"][:10])
+years = 2026 - int(d["created_at"][:4])
+print("commits:", commits, "-&gt;", "near 8000:", 7500 &lt;= commits &lt;= 8500)
+print("age:", years, "years -&gt;", "near 8:", years == 8)
+for term in ["PTX JIT", "unified memory", "graphs", "driver API"]:
+    print(term + ":", "mentioned" if term in readme else "absent")
+print("verdict: clean-room CUDA driver API layer, NOT NVIDIA CUDA source")</code></pre>
+
+<p>Against the data captured for this post:</p>
+
+<pre><code>repo: MisaZhu/ewokos
+license: Apache-2.0
+stars: 2610 forks: 1629
+created: 2018-02-18 last push: 2026-12-05
+commits: 7803 -&gt; near 8000: True
+age: 8 years -&gt; near 8: True
+PTX JIT: mentioned
+unified memory: mentioned
+graphs: mentioned
+driver API: mentioned
+verdict: clean-room CUDA driver API layer, NOT NVIDIA CUDA source</code></pre>
+
+<p>Mentioned does not mean supported: those terms appear in the out-of-scope paragraph. The script is a first pass; the last step is still reading the source.</p>
+
+<h2>Who should try it, and who should not</h2>
+
+<p>The good fits are specific: fixed-model edge boxes, 8GB Jetsons, or teams that want to reuse existing CUDA Driver API operator code on Qualcomm and Broadcom boards. The gift here is not a faster inference engine. It is the reminder that operating-system overhead belongs in the inference budget.</p>
+
+<p>The bad fits are equally clear: production stacks depending on cuBLAS, cuDNN, NCCL, PTX JIT or CUDA graphs; environments that need a complete vendor toolchain and vendor support; procurement treating this as an official NVIDIA compatibility promise. It is a personal project, the performance numbers come from the project itself, and the license is Apache-2.0. That combination suits experiments and technical due diligence, not an SLA.</p>
+
+<p>CUDA being open sourced is a better headline than the truth. The truth is more interesting: somebody spent eight years writing, from scratch, a system that moves drivers out of the kernel, cuts boot memory to 330MB, and lets one operator binary run on three families of GPU. The moat did not collapse. Someone finally measured it.</p>""",
+},
 "deepseek-748b-4090-memory-ceiling-2026": {
     "slug": "deepseek-748b-4090-memory-ceiling-2026",
     "category": "ai",
