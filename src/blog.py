@@ -50,6 +50,244 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "freehand-minimal-agent-harness-2026",
+    "category": "tooling",
+    "date": "2026-12-06",
+    "updated": "2026-12-06",
+    "tags": ["Freehand", "Agent Harness", "Codex 对比", "Agent 成本优化"],
+    "title": "把 Agent 脚手架拆到只剩一个 bash：MSRA Freehand 如何反超 Codex 和 Claude Code | DevTools 博客",
+    "description": "微软亚洲研究院 2026-12-06 开源的 Freehand 只给模型约 200 词说明、一个 bash 工具、一份可自改的记忆文件和一个账单仪表盘，却在 5 大基准 3 个前沿模型家族的 11 组设置里得分、成本、速度全胜。本文拆开它删掉的三类人工先验，用论文给出的 78 页 PDF、30 秒超时、430 次 GUI 调用三个单变量对照算清钱花在哪，并给出可运行的最小 harness 回路。",
+    "keywords": "Freehand Agent 框架, MSRA Freehand 开源, Agent Harness 是什么, 如何降低 Agent token 成本, Codex Claude Code Gemini CLI 对比, Terminal-Bench 4 排行榜, 苦涩的教训 Agent, bash agent harness 教程, 如何自建 agent 框架, agent 上下文自我管理, agent 成本如何计算, 模型自设 timeout 实操, Agent 记忆文件 transcript.json, 前沿模型 中低档模型 harness 选择, Freehand pip install 教程, how to build a minimal agent harness, bash-only coding agent tutorial, reduce agent token cost step by step, agent harness benchmark 2026, self-editing context file agent",
+    "h1": "把 Agent 脚手架拆到只剩一个 bash：MSRA Freehand 如何反超 Codex 和 Claude Code",
+    "summary": "11 组对比里分最高、钱最少、跑最快的，是那个只给模型 200 词说明和一个 shell 的框架。拐杖什么时候变成牢笼，论文顺手量了出来。",
+    "related": [("Agent Skills 正在变成跨代理标准", "blog/agent-skills-standard-2026/"), ("多智能体编排的真实成本", "blog/multi-agent-orchestration-2026/"), ("AI 代码审计的误报漏斗怎么收窄", "blog/ai-code-audit-triage-2026/")],
+    "body": """<p>12 月 6 日中午，量子位把一条不太符合直觉的结果推上首页：微软亚洲研究院联合西安交大、浙大、复旦做的 Freehand，只给模型约 200 词运行说明、一个 bash 工具、一份模型可以自己删改的对话文件，在 5 个基准、3 个前沿模型家族的 11 组设置里，得分、成本、速度三项全赢。论文 12 月 1 日挂上 arXiv（2612.02442），代码 12 月 2 日以 MIT 协议开在 github.com/microsoft/FreeHand。</p>
+
+<p>这不是又一个"更聪明的提示词"。它做的是减法：把别人塞进 harness 的东西一样样拿出来，看模型自己会不会补上。</p>
+
+<h2>脚手架里到底预装了多少人工先验</h2>
+
+<p>团队先审了 Codex CLI、Claude Code、Gemini CLI、DeepSeek Harness、OpenCode、Pi 的源码和 API 抓包。结论是，模型还没读到任务，三件事就已经定死了。</p>
+
+<p>工作流写死在提示词里：量子位转述的审计里，Gemini CLI 规定"研究→策略→执行"生命周期，Codex 用约 3.3K 词规定 rg 优先检索和并行读取，Claude Code 强制先读后改并在运行中反复插入 system-reminder。执行接口被拆成十几个到三十多个专用工具，超时和轮询间隔也写死。记忆只增不减，撞到 80% 或 90% 阈值才由外部强制摘要——模型自己没有删改权。</p>
+
+<p>项目主页给了一个更扎心的对照：一个良性的结构生物学打分任务（zdock），Codex 那份 3000 多词的提示词在 10 次运行里 10 次误拒，尽管里面压根没有生物安全条款；换成约 200 词的 Freehand 提示词，10/10 通过，5 次模型调用就给 10 个对接姿态排好了序。多出来的那些字没有让模型更安全，只是让它在不确定时更倾向于说不。</p>
+
+<h2>留下来的四样东西</h2>
+
+<p>Freehand 的初始静态前缀被压到约 0.35K token。面向模型的接口只剩四件：一段约 200 词、只描述循环怎么运转而不规定工作流的说明；一个 bash(command, timeout_s) 接口，超时由模型自己定，默认 120 秒、可选 1 到 86400 秒；一份按原生 API 消息格式写入的 transcript.json，模型可以在 bash 里写脚本清理历史、插图片 block；每轮末尾一行 meter，把轮次、上下文体积、输入输出 token、美元账单和耗时摆给模型看。</p>
+
+<p>关键不在"少"，而在决策权转移。长任务要不要先把 78 页 PDF 转成磁盘文本、超时设 30 秒还是 24 分钟、什么时候清上下文，从框架规则变成模型根据 meter 和报错自己做的判断。消融实验里，把工作流提示词和专用接口卸掉，是分数上升的主要来源；长程任务省下的钱，则主要来自模型主动读写 transcript.json。</p>
+
+<h2>数字：11/11、+5.1、49%、17%–62%</h2>
+
+<p>论文在 Terminal-Bench 4、Terminal-Bench Science、Agents' Last Exam、OSWorld 2.1、AutomationBench 上跑 GPT-6-astra、Claude Opus 5.5、Gemini 4 Carbon。相对各家的第一方 harness（Codex、Claude Code、Gemini CLI），Freehand 在全部 11 组设置里拿到最高分和最低成本：平均分高 5.1 个点，单任务成本从 7.34 降到 3.73，降幅 49.2%。同机同端点的 5 路同步复测里，它平均每题 6.25 分钟，其他 harness 慢 17% 到 62%。它还赢过 OpenCode、Pi、DeepSeek Harness，以及一个"只有 bash 但工作流和超时仍写死"的对照——最后这条很重要：赢点不是 shell 本身，是决策权。</p>
+
+<h2>三个单变量对照，才知道钱烧在哪</h2>
+
+<p>汇总数字容易看晕，项目主页列的三组单次运行更说明问题。</p>
+
+<p>第一组是 78 页 PDF 解析（Agents' Last Exam，sec_10k_financial_parsing）。OpenCode 的 read 工具第三次调用就把整份 PDF 塞进上下文，138K token；到第 44 次调用，上下文涨到 260K，同一份 PDF 被反复发送，累计 9.09M 输入 token，账单 13.09 美元，得分 0.914。Freehand 把 100 份 PDF 转成磁盘文本再 grep 命中行，27 次调用、上下文始终低于 73K、1.16M token、2.66 美元，得分 0.915。分数一样，差的是 7.8 倍 token。</p>
+
+<p>第二组是超时（Terminal-Bench 4，ctr-optimization）。mini-swe-agent 把超时硬编码成 30 秒，长任务被截断，模型只能在 sleep 29 秒和查进度之间打转，334 个轮询步骤、403 次调用、60.32M token、70.77 美元。Freehand 让模型自己设超时，一次等 24 分钟再回来检查，42 次调用、0.72M token、2.28 美元。</p>
+
+<p>第三组是 GUI（OSWorld 2.1，Task 065，订两张火车票）。Codex 用 20 多个 GUI 工具，每个动作、截图、查看截图各算一次调用，430 次调用、76 分钟、50.7M token、57.45 美元，票没订成。Freehand 在 bash 里写脚本批量点击、输入、截图再删旧图，316 个 GUI 动作压进 139 次调用、21 分钟、2.86M token、9.95 美元，订成了。Hacker News 12 月 6 日那条 373 分的《The bitter lesson for agent memory》其实在讲同一件事：把记忆策略写死，不如把预算和工具交给模型。</p>
+
+<h2>拐杖变牢笼的分界线</h2>
+
+<p>团队反过来在 Terminal-Bench 4 上测了中低档模型，结论翻转：GPT-6 Sol 配 Codex 是 34.9%，Freehand 29.2%；Claude Sonnet 5.5 配 Claude Code 是 41.6%，Freehand 34.9%；DeepSeek V4.1 Flash 配自家 harness 是 28.9%，Freehand 23.8%。差距 5.1 到 6.7 个点。前沿模型上 Freehand 反而领先 2.5 到 7.6 个点。</p>
+
+<p>所以"极简 harness 更好"是有条件的结论。模型足够强，预设规则就是租出去的决策权；模型不够强，规则是防止它绕圈子的护栏。今天给自己选 harness，先看模型档位，再看任务长度——长任务里工具输出重复发送的开销，比提示词那几千词大得多。</p>
+
+<h2>自己算一遍：前缀复利与 PDF 重发</h2>
+
+<p>把论文给的两个锚点（200 词约 0.35K token、PDF 第三次调用 138K token）代进下面这段脚本，可以直接看到钱是怎么被重复的静态前缀和重复的文件内容吃掉的。按列表价 3 美元/百万输入 token 估算。</p>
+
+<pre><code>RATE = 3.0  # USD per 1M input tokens at list price
+
+def prefix_tokens(words):
+    return round(words * 1.75)  # paper anchor: ~200 words ~ 0.35K tokens
+
+def repeated_prefix(words, turns):
+    p = prefix_tokens(words)
+    total = p * turns
+    return p, total, round(total * RATE / 1000000, 4)
+
+for name, words, turns in [("Codex", 3300, 44), ("Gemini CLI", 2600, 44), ("Freehand", 200, 27)]:
+    p, t, c = repeated_prefix(words, turns)
+    print(name, "prefix", p, "turns", turns, "replayed_input", t, "usd", c)
+
+pdf_tokens = 138000
+calls = 44
+replayed = pdf_tokens * calls
+print("PDF replayed tokens", replayed, "share of 9.09M", str(round(replayed / 9090000 * 100, 1)) + "%")
+</code></pre>
+
+<pre><code>Codex prefix 5775 turns 44 replayed_input 254100 usd 0.7623
+Gemini CLI prefix 4550 turns 44 replayed_input 200200 usd 0.6006
+Freehand prefix 350 turns 27 replayed_input 9450 usd 0.0284
+PDF replayed tokens 6072000 share of 9.09M 66.8%
+</code></pre>
+
+<p>138K 乘 44 等于 6,072,000，占论文报出的 9.09M 输入的 66.8%。静态前缀那几千 token 反复发 44 次只是零头；真正吞预算的是同一份大文件在每轮上下文里重发。这也是为什么"换个更省词的提示词"通常救不了长任务，而把文件挪到磁盘按需 grep 能省 7.8 倍。</p>
+
+<h2>一个能跑的最小回路</h2>
+
+<p>下面 30 来行把 Freehand 的三件事落到代码里：bash 工具自己定超时、每轮把完整消息写进 transcript.json、每轮打一行 meter。真接模型时，把 for 循环里的命令换成模型输出的 command 即可。它在当前目录生成 transcript.json。</p>
+
+<pre><code>import json, subprocess, time
+
+def bash(command, timeout_s=120):
+    start = time.time()
+    p = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout_s)
+    return p.stdout.strip(), p.returncode, time.time() - start
+
+log = {"messages": []}
+tin = 350
+tout = 0
+for turn, command in enumerate(["echo ready", "printf 42"], 1):
+    out, rc, dt = bash(command, 10)
+    tin += 350 + len(out) // 4
+    tout += len(out) // 4
+    log["messages"].append({"turn": turn, "cmd": command, "rc": rc, "result": out})
+    with open("transcript.json", "w", encoding="utf-8") as f:
+        json.dump(log, f, ensure_ascii=False)
+    meter = "[harness] turn " + str(turn) + " | context " + str(tin + tout) + " tokens | in " + str(tin) + " out " + str(tout) + " | $" + format((tin * 3 + tout * 15) / 1000000, ".4f") + " | " + str(int(dt)) + " s"
+    print(meter)
+print("transcript turns", len(log["messages"]))
+</code></pre>
+
+<pre><code>[harness] turn 1 | context 702 tokens | in 701 out 1 | $0.0021 | 0 s
+[harness] turn 2 | context 1052 tokens | in 1051 out 1 | $0.0032 | 0 s
+transcript turns 2
+</code></pre>
+
+<p>想直接试原版，Python 3.10+ 下 pip install freehand-ai，然后 freehand login、cd 到项目目录、freehand 启动交互会话，freehand -p "fix the failing test" 是 headless 模式。平台目前支持 macOS、Linux 和 WSL2，原生 Windows 还没上。</p>
+
+<p>一个必须说在前面的坑：Freehand 明确没有沙箱，模型命令以你的用户权限直接跑，也不会弹窗审批。项目自己的 SECURITY.md 建议在容器或虚拟机里处理不可信代码。极简带来的自由度，在权限层面就是零防护——把"模型自己决定"和"容器兜底"一起上，别只学前半句。</p>
+
+<p>论文最后把下一步写成"找拐杖变牢笼的能力边界"。对这个问题的实用答案大概是：先看模型档位，再把工具缩到一个，把超时还给模型，把大文件留在磁盘上，把账单摆到模型眼前。剩下那 200 词，够用了。</p>""",
+},
+{
+    "slug": "ai-crypto-joint-statement-migration-2026",
+    "category": "security",
+    "date": "2026-12-06",
+    "updated": "2026-12-06",
+    "tags": ["Anthropic OpenAI 联合声明", "P-256 迁移", "后量子密码", "AI 密码分析"],
+    "title": "Anthropic 与 OpenAI 罕见联手：AI 找到了密码学弱点，接下来 7 个月要做什么 | DevTools 博客",
+    "description": "2026-12-05 两份联合声明确认：未发布模型分别找到了互联网在用密码学里的数学弱点，但没说是哪一个算法，也不发论文。本文把声明确认的五件事与 N/2 降到 N/3 的传闻严格分开，核对 OpenSSH 12 月两条提交与本机实际支持情况，并给出可运行的证书曲线清点脚本与安全位数换算，把 2027 年上半年的迁移期限拆成今天就能执行的三步。",
+    "keywords": "Anthropic OpenAI 联合声明, AI 发现密码学弱点, P-256 还能用吗, 如何迁移到 P-384, 后量子密码迁移 2027, AI 破解加密 是真的吗, 椭圆曲线 128 位降到 85 位, N/3 离散对数 攻击 传闻, OpenSSH 复合 ML-DSA P384, ssh-mldsa87-p384 怎么用, Chrome 停用 P-256 CA 2027, 证书曲线清点脚本, 如何自查 TLS 算法配置, crypto agility 密码敏捷性 实操, NIST 后量子标准 不受影响 原因, post quantum migration checklist 2026, how to audit certificate curves, how to check P-256 in TLS, hybrid ML-KEM X25519 tutorial, step by step P-384 migration",
+    "h1": "Anthropic 与 OpenAI 罕见联手：AI 找到了密码学弱点，接下来 7 个月要做什么",
+    "summary": "声明确认弱点存在，没确认是哪一个；传闻给了数字，没给论文。真正能落地的，是把 2027 年上半年拆成清点、替换、验证三步——今天就能开跑。",
+    "related": [("NSA 为什么单独点名 256 位椭圆曲线", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("AI 攻破 RSA-2048 的传闻是怎么反转的", "blog/rsa-2048-ai-break-cirg-2026/"), ("格密码的 385 条 Lean 定理与后量子迁移", "blog/pq-lattice-lean-385-theorems-2026/")],
+    "body": """<p>12 月 5 日，Anthropic 和 OpenAI 在同一页纸上写下了一句罕见的话：在测试未发布模型时，两家的研究人员"分别发现了保护互联网的部分密码学中的弱点"。同一天这句话被 Hacker News 顶到第二，1128 分、752 条评论；国内机器之心以"罕见联手官宣"跟进。</p>
+
+<p>这份声明值得逐句读，不是因为说了什么，而是因为它精确地说了什么、又精确地说了不说什么。</p>
+
+<h2>确认的五件事，和没说的四件事</h2>
+
+<p>确认的部分：弱点在底层数学里，一直存在；不影响 NIST 后量子标准；目前不构成对公众的即时威胁；两家已向美国政府报告并持续协作，政府把这两项发现写进了 12 月 2 日的公告；两家公司把自家系统的迁移时间从数年之后提前到 2027 年上半年，关键系统更早完成。声明还专门澄清：这些弱点与 Anthropic 近期那批格密码论文无关。</p>
+
+<p>没说的部分同样明确：没说是哪套算法、哪条曲线；没说模型具体做了什么；没发方法，也不打算发；不公布发现的确切时间线。原文写得很直白——"我们限制了对这些发现的访问，收紧了对能力最强模型的防护，不会公布我们的方法或确切的发现时间线。"两家还表示会加强商业和内部模型的护栏，防止模型被用来开发针对广泛使用的密码学的新攻击。</p>
+
+<p>把这两组事实混起来读，就会得到两个都不对的结论：一是"互联网加密已被 AI 攻破"，二是"既然没有即时威胁就啥也不用做"。声明的真实意思是：防御方提前拿到了窗口期，而这个窗口期有明确的截止日。</p>
+
+<h2>N/2 变 N/3：数字从哪来，别当结论用</h2>
+
+<p>12 月 5 日 John D. Cook 写了一篇《Cryptography rumors are getting more specific》，把两周来逐渐收敛的传闻整理成一个更具体的说法：某个新算法把 N 位椭圆曲线密钥的安全性从 N/2 位降到 N/3 位，RSA 没变化。按这个口径，256 位 ECC 从 128 位变成 85 位；P-384 恰好还剩 128 位。他同时给出成本直觉：85 位安全仍需要"把一座湖烧开"的能量，量级估计在 1000 万美元到 10 亿美元之间，跨度三个数量级。</p>
+
+<p>这是传闻，不是声明。同一周 int08h 的复盘写得更直接："没有人知道 P-256 到底被煮到什么程度，没有公开论文说明发生了什么。"那篇复盘把线索按日期排开：11 月 30 日 The Information 报道 OpenAI 研究主管 Mark Chen 要求研究人员别用公司模型碰整数分解、离散对数、格问题和布尔可满足性；12 月 2 日 NSA 公告与 Anthropic、OpenAI、Google、Amazon、Cloudflare 各自的后量子声明同日出现；12 月 3 日 Bruce Schneier 说从可靠来源听到 P-256 被攻破，同时强调密码学界说的 broken 是"安全裕度缩水"，不是"秒破"；12 月 3 日 Chrome 安全团队宣布 2027 年 3 月 15 日起不再信任由 P-256 CA 密钥签发的证书，Let's Encrypt 推荐 P-384 与 RSA-3072 作为客户端默认值，并计划 2027 年 2 月初提供 ML-DSA Merkle Tree 证书；12 月 3 日英国 NCSC 确认另有一项影响在用密码学的发现，但没有点名算法。</p>
+
+<p>把这些来源按可信度分层，能站住的只有两条：官方确认存在弱点并把迁移 deadline 提前；生态里 P-256 被逐个替换。N/3 这个具体指数是合理猜测，不是可引用的结论。拿它做容量规划会翻车，拿它做优先级排序倒是有用。</p>
+
+<h2>NIST 标准为什么没事，迁移却要提前</h2>
+
+<p>联合声明特意点出后量子标准不受影响，理由在数学：ML-KEM 基于格里的模组误差学习，ML-DSA 基于格上的短向量签名，和椭圆曲线离散对数不是同一类难题。这次被发现缩水的那类数学结构，不会自动传导到 NIST 标准。反过来，正因为经典曲线这一层不再可靠，TLS、SSH 和代码签名里那些"经典 + 后量子"的混合方案才更值得尽快铺开——经典那一半不再是免费的保险。</p>
+
+<p>对开发者来说，"2027 年上半年"不是一个新闻里的日期，是一个倒排工期。从今天（12 月 6 日）算起，到 6 月 30 日大约 7 个月。先清点、再替换、最后验证兼容性，每一步都需要提前量，尤其是 CA 链和 SSH 主机密钥这种换起来要协调多方的资产。</p>
+
+<h2>生态已经动了：OpenSSH 的两条提交</h2>
+
+<p>12 月 3 日，OpenSSH 把 ssh-keygen 生成新密钥的默认类型从 Ed25519 改成 P-384 上的 ECDSA（提交 5b63da24）。12 月 5 日又加入复合签名 ssh-mldsa87-p384 及其证书类型（提交 fc6f265），依据 draft-ietf-sshm-composite-sigs-01，但提交信息明确写着 Not yet enabled by default，而且只在 WITH_OPENSSL 时编译进去。</p>
+
+<p>本机实测更说明问题：这台机器是 OpenSSH_10.3p1 + OpenSSL 3.5.7，ssh -Q key 里能看到 ecdsa-sha2-nistp256 和 ecdsa-sha2-nistp384，却看不到任何 mldsa 类型。也就是说，12 月 5 日的提交还在 master 上，装个 10.3 并不等于拿到了复合签名。看到"OpenSSH 已支持后量子"的标题就去改配置，会得到一个无效的 key type。</p>
+
+<h2>今天就能跑：清点你手上的曲线</h2>
+
+<p>下面这段脚本不依赖第三方库，扫一个目录里导出的证书文本、SSH 公钥和密钥文件，按字符串特征归类。实际用法是把 openssl x509 -noout -text 的输出、ssh-keygen -lf 的结果统一导出到一个目录再跑。这里用五个固定样本演示输出。</p>
+
+<pre><code>import os, sys
+
+root = sys.argv[1] if len(sys.argv) &gt; 1 else "."
+CURVES = [
+    ("prime256v1", "P-256"),
+    ("secp256r1", "P-256"),
+    ("nistp256", "P-256"),
+    ("secp384r1", "P-384"),
+    ("nistp384", "P-384"),
+    ("mldsa87-p384", "ML-DSA+P384"),
+    ("mldsa44-ed25519", "ML-DSA+Ed25519"),
+    ("ssh-ed25519", "Ed25519"),
+]
+counts = {}
+for name in sorted(os.listdir(root)):
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        continue
+    text = open(path, encoding="utf-8", errors="replace").read()
+    hit = "-"
+    for token, label in CURVES:
+        if token in text:
+            hit = label
+            break
+    print(name, hit)
+    counts[hit] = counts.get(hit, 0) + 1
+print("SUMMARY", sorted(counts.items()))
+</code></pre>
+
+<pre><code>api.pem P-384
+client.pub Ed25519
+edge.pem P-256
+host_key.pub P-256
+ssh_host_mldsa87_p384_key.pub ML-DSA+P384
+SUMMARY [('Ed25519', 1), ('ML-DSA+P384', 1), ('P-256', 2), ('P-384', 1)]
+</code></pre>
+
+<p>注意脚本只做归类，不做安全判断。Ed25519 在 int08h 整理的线索里也被匿名消息源点过名，所以它被单独列出来，而不是悄悄归进"安全"那一档。扫描结果里出现 P-256 不等于立刻换；先把 CA 链、mTLS 客户端证书、SSH 主机密钥、代码签名证书分成四类，替换顺序完全不一样。</p>
+
+<h2>把 N/3 换算成可比较的数字</h2>
+
+<p>传闻里最容易误读的是"128 降到 85"。安全位数是对数尺度，少 1 位意味着攻击工作量翻倍；少 42.67 位，工作量差出一个很大的倍数。</p>
+
+<pre><code>gap = 128 - 256 / 3
+print("P-256 security bits 128 -&gt; " + format(256 / 3, ".2f"))
+print("lost bits " + format(gap, ".2f"))
+print("work factor " + format(2 ** gap, ".3e"))
+print("P-384 under N/3 " + format(384 / 3, ".0f"))
+print("P-384 margin over old P-256 " + format(384 / 3 - 128, ".0f"))
+</code></pre>
+
+<pre><code>P-256 security bits 128 -&gt; 85.33
+lost bits 42.67
+work factor 6.981e+12
+P-384 under N/3 128
+P-384 margin over old P-256 0
+</code></pre>
+
+<p>6.981e+12 倍，大约是 7 万亿。这个数字既不足以支持"现在就能破"，也足以说明为什么 NSA 十年间一直不用 P-256。P-384 在传闻口径下正好回到旧 P-256 的 128 位——这也是它在 2026 年突然从"太重"变成"默认值"的原因。</p>
+
+<h2>三步清单，按依赖顺序来</h2>
+
+<p>第一步，清点：导出现用证书链的公钥算法与曲线、SSH 主机密钥类型、代码签名证书、硬编码在客户端配置里的曲线白名单；把"谁依赖它"一起记下来，换算法最容易翻车的是老客户端的握手兼容性。</p>
+
+<p>第二步，替换：新签发的叶证书和内部 CA 优先用 P-384 或 RSA-3072；新生成的服务端密钥优先选已支持复合签名的 OpenSSH 版本，在版本没到位前先保留 ECDSA P-384 密钥，别提前写成 ssh-mldsa87-p384；TLS 侧优先启用 X25519MLKEM768 这类混合密钥交换，让经典曲线不再单独承担机密性。</p>
+
+<p>第三步，验证：用真实老客户端跑一遍握手，确认 ALPN、密码套件和证书链都按预期协商；把曲线检查做成 CI 断言，防止新证书又把 P-256 混回来。Chrome 在 2027 年 3 月 15 日停用 P-256 CA，比声明里说的"2027 年上半年"还早一点，这个日期更适合当内部 deadline。</p>
+
+<p>两家实验室把发现捂住、只把结论交给政府，是密码学里成熟的做法：系统靠反复被攻击而存活，不靠没人试。但对使用方来说，"不是即时威胁"和"不用动手"之间隔着一整个迁移周期。窗口期已经给了，别把它用完了才发现 SSH 主机密钥还没换。</p>""",
+},
+
+{
     "slug": "nsa-256-bit-ecc-rediscovery-2026",
     "category": "security",
     "date": "2026-12-05",

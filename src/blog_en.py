@@ -6,6 +6,244 @@
 """
 
 ARTICLES_EN = {
+"freehand-minimal-agent-harness-2026": {
+    "slug": "freehand-minimal-agent-harness-2026",
+    "category": "tooling",
+    "date": "2026-12-06",
+    "updated": "2026-12-06",
+    "tags": ["Freehand", "Agent Harness", "Codex vs Claude Code", "agent cost"],
+    "title": "An Agent Harness Cut Down to One Bash Shell: How MSRA Freehand Beats Codex and Claude Code | DevTools Blog",
+    "description": "Microsoft Research Asia open-sourced Freehand on 2026-12-06: roughly 200 words of instructions, one bash tool, a memory file the model edits itself, and a cost meter. It won all 11 settings across five benchmarks and three frontier model families on score, cost and speed. This post unpacks the three kinds of human priors it removes, follows three single-variable comparisons from the paper, and ships a runnable minimal harness loop.",
+    "keywords": "Freehand agent framework, MSRA Freehand open source, what is an agent harness, how to reduce agent token cost, Codex vs Claude Code vs Gemini CLI, Terminal-Bench 4 leaderboard, bitter lesson for agents, bash-only agent harness tutorial, how to build an agent harness, self-managed agent context, how to calculate agent cost, model-chosen timeout tutorial, editable transcript.json memory, frontier vs weaker model harness choice, freehand-ai pip install, how to build a minimal agent harness, bash-only coding agent tutorial, reduce agent token cost step by step, agent harness benchmark 2026, self-editing context file agent",
+    "h1": "An Agent Harness Cut Down to One Bash Shell: How MSRA Freehand Beats Codex and Claude Code",
+    "summary": "The highest score, the lowest bill and the shortest runtime all came from the harness that decides the least. The paper also measures where a crutch turns into a cage.",
+    "related": [("Agent Skills as a cross-agent standard", "blog/agent-skills-standard-2026/"), ("What multi-agent orchestration really costs", "blog/multi-agent-orchestration-2026/"), ("Narrowing the AI code audit false-positive funnel", "blog/ai-code-audit-triage-2026/")],
+    "body": """<p>At noon on December 6, QbitAI published a result that runs against intuition. Freehand, built by Microsoft Research Asia with Xidian University, Zhejiang University and Fudan University, gives a model roughly 200 words of runtime instructions, one bash tool and a transcript file the model may edit itself. Across five benchmarks and three frontier model families, in all 11 settings, it scored highest, cost least and ran fastest. The paper landed on arXiv on December 1 as 2612.02442; the MIT-licensed code appeared at github.com/microsoft/FreeHand on December 2.</p>
+
+<p>This is not another clever prompt. It is subtraction: take the things other harnesses put in, one by one, and see whether the model fills them in on its own.</p>
+
+<h2>How many human priors are pre-installed in a harness</h2>
+
+<p>The team audited source and API traffic for Codex CLI, Claude Code, Gemini CLI, DeepSeek Harness, OpenCode and Pi. Before the model has read a task, three classes of decisions are already fixed.</p>
+
+<p>Workflows are baked into prompts. In the audit QbitAI quotes, Gemini CLI prescribes a research, strategy, execution lifecycle; Codex spends about 3.3K words on ripgrep-first search and parallel reads; Claude Code enforces read-before-edit and injects system reminders while running. Execution interfaces are split into a dozen to thirty specialized tools with fixed timeouts and polling intervals. Memory only grows: at an 80 or 90 percent threshold an external process compacts it, and the model has no right to prune it.</p>
+
+<p>The project page gives a sharper example. A benign structural-biology scoring task, zdock, drew a false refusal in 10 out of 10 runs under Codex prompt of more than 3,000 words, despite that prompt containing no biosecurity clause. The roughly 200-word Freehand prompt passed 10 out of 10 and ranked ten docking poses in five model calls. The extra words did not make the model safer; they made it more willing to say no when uncertain.</p>
+
+<h2>The four things that remain</h2>
+
+<p>Freehand cuts the initial static prefix to about 0.35K tokens. The model-facing surface has four pieces: a roughly 200-word descriptive prompt that explains the loop without prescribing a workflow; a single bash(command, timeout_s) tool whose timeout the model chooses, defaulting to 120 seconds with a range from 1 to 86,400; a transcript.json written in native API message format, which the model can prune or annotate from inside bash, including image blocks; and a one-line meter at every turn showing the turn number, context size, input and output tokens, dollar cost and elapsed time.</p>
+
+<p>The point is not austerity, it is who decides. Whether to convert a 78-page PDF to disk text, whether to set a timeout to 30 seconds or 24 minutes, when to clear context: all of these move from framework rules to judgments the model makes from the meter and the error messages. In the ablations, removing prescribed workflows and specialized tools drove most of the score gain; the long-run savings came mostly from the model reading and rewriting transcript.json on its own.</p>
+
+<h2>The numbers: 11 of 11, plus 5.1, minus 49 percent, 17 to 62 percent</h2>
+
+<p>The paper evaluates Terminal-Bench 4, Terminal-Bench Science, Agents' Last Exam, OSWorld 2.1 and AutomationBench with GPT-6-astra, Claude Opus 5.5 and Gemini 4 Carbon. Against each family's first-party harness, Codex, Claude Code and Gemini CLI, Freehand took the top score and the lowest cost in all 11 settings: 5.1 points higher on average, cost per task down from 7.34 to 3.73, a 49.2 percent cut. In a controlled five-way rerun on the same machine and endpoint, it averaged 6.25 minutes per task while every other harness took 17 to 62 percent longer. It also beat OpenCode, Pi, DeepSeek Harness, and a bash-only control that still fixed its workflow and timeouts. That last comparison matters: the win is not the shell, it is the transfer of decisions.</p>
+
+<h2>Three single-variable comparisons show where the money goes</h2>
+
+<p>Aggregate tables blur the mechanism. Three single runs on the project page are clearer.</p>
+
+<p>First, a 78-page PDF parse, Agents' Last Exam task sec_10k_financial_parsing. OpenCode read tool returned the whole document on call three, 138K tokens; by call 44 the context had reached 260K and the same PDF had been re-sent repeatedly, accumulating 9.09M input tokens and a 13.09 dollar bill for a score of 0.914. Freehand converted 100 PDFs to disk text and grepped matching lines: 27 calls, context under 73K, 1.16M tokens, 2.66 dollars, score 0.915. Same result, 7.8 times fewer tokens.</p>
+
+<p>Second, timeouts, Terminal-Bench 4 task ctr-optimization. mini-swe-agent hard-coded a 30-second timeout; long jobs were cut off and the model looped between sleeping 29 seconds and checking progress: 334 polling steps, 403 calls, 60.32M tokens, 70.77 dollars. Freehand let the model pick, and it waited 24 minutes in one call: 42 calls, 0.72M tokens, 2.28 dollars.</p>
+
+<p>Third, GUI work, OSWorld 2.1 Task 065, booking two train tickets. Codex used more than 20 GUI tools, one call per action, screenshot and screenshot view: 430 calls, 76 minutes, 50.7M tokens, 57.45 dollars, booking failed. Freehand wrote scripts in bash to click, type, capture and delete old screenshots in batches: 316 GUI actions inside 139 calls, 21 minutes, 2.86M tokens, 9.95 dollars, tickets booked. The 373-point Hacker News post The bitter lesson for agent memory on December 6 is making the same argument from a different angle: hard-coded memory policy loses to giving the model a budget and the tools.</p>
+
+<h2>Where the crutch turns into a cage</h2>
+
+<p>The team then ran weaker models on Terminal-Bench 4 and the sign flipped. GPT-6 Sol scored 34.9 percent with Codex and 29.2 percent with Freehand. Claude Sonnet 5.5 scored 41.6 percent with Claude Code and 34.9 percent with Freehand. DeepSeek V4.1 Flash scored 28.9 percent with its own harness and 23.8 percent with Freehand. The gap is 5.1 to 6.7 points in the other direction, while frontier models gained 2.5 to 7.6 points.</p>
+
+<p>So the minimal-harness claim is conditional. For a strong model, presets are rented-out decisions; for a weaker model, they are guardrails against loops. Choose a harness by model tier first, then by task length. On long tasks, repeated tool output costs far more than a few thousand words of prompt.</p>
+
+<h2>Do the arithmetic yourself</h2>
+
+<p>Plug the paper's two anchors, about 200 words for 0.35K tokens and 138K tokens on the third PDF call, into this script. It shows how repeated static prefixes and repeated file content consume the budget, assuming a list price of 3 dollars per million input tokens.</p>
+
+<pre><code>RATE = 3.0  # USD per 1M input tokens at list price
+
+def prefix_tokens(words):
+    return round(words * 1.75)  # paper anchor: ~200 words ~ 0.35K tokens
+
+def repeated_prefix(words, turns):
+    p = prefix_tokens(words)
+    total = p * turns
+    return p, total, round(total * RATE / 1000000, 4)
+
+for name, words, turns in [("Codex", 3300, 44), ("Gemini CLI", 2600, 44), ("Freehand", 200, 27)]:
+    p, t, c = repeated_prefix(words, turns)
+    print(name, "prefix", p, "turns", turns, "replayed_input", t, "usd", c)
+
+pdf_tokens = 138000
+calls = 44
+replayed = pdf_tokens * calls
+print("PDF replayed tokens", replayed, "share of 9.09M", str(round(replayed / 9090000 * 100, 1)) + "%")
+</code></pre>
+
+<pre><code>Codex prefix 5775 turns 44 replayed_input 254100 usd 0.7623
+Gemini CLI prefix 4550 turns 44 replayed_input 200200 usd 0.6006
+Freehand prefix 350 turns 27 replayed_input 9450 usd 0.0284
+PDF replayed tokens 6072000 share of 9.09M 66.8%
+</code></pre>
+
+<p>138K times 44 is 6,072,000, about 66.8 percent of the 9.09M input tokens reported in the paper. Re-sending a few thousand prefix tokens 44 times is small change; re-sending the same large document every turn is the real cost. That is why a shorter prompt rarely rescues a long task, while moving files to disk and grepping on demand saves 7.8 times the tokens.</p>
+
+<h2>A minimal loop you can run</h2>
+
+<p>About thirty lines implement the three ideas: a bash tool with a model-chosen timeout, a full transcript written each turn, and one meter line per turn. To attach a model, replace the commands in the loop with the command the model emits. This creates transcript.json in the current directory.</p>
+
+<pre><code>import json, subprocess, time
+
+def bash(command, timeout_s=120):
+    start = time.time()
+    p = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout_s)
+    return p.stdout.strip(), p.returncode, time.time() - start
+
+log = {"messages": []}
+tin = 350
+tout = 0
+for turn, command in enumerate(["echo ready", "printf 42"], 1):
+    out, rc, dt = bash(command, 10)
+    tin += 350 + len(out) // 4
+    tout += len(out) // 4
+    log["messages"].append({"turn": turn, "cmd": command, "rc": rc, "result": out})
+    with open("transcript.json", "w", encoding="utf-8") as f:
+        json.dump(log, f, ensure_ascii=False)
+    meter = "[harness] turn " + str(turn) + " | context " + str(tin + tout) + " tokens | in " + str(tin) + " out " + str(tout) + " | $" + format((tin * 3 + tout * 15) / 1000000, ".4f") + " | " + str(int(dt)) + " s"
+    print(meter)
+print("transcript turns", len(log["messages"]))
+</code></pre>
+
+<pre><code>[harness] turn 1 | context 702 tokens | in 701 out 1 | $0.0021 | 0 s
+[harness] turn 2 | context 1052 tokens | in 1051 out 1 | $0.0032 | 0 s
+transcript turns 2
+</code></pre>
+
+<p>To try the real thing on Python 3.10 or newer, run pip install freehand-ai, then freehand login, change into a project directory and start freehand. Use freehand -p "fix the failing test" for headless mode. Supported platforms are macOS, Linux and WSL2; native Windows is not there yet.</p>
+
+<p>One warning comes first: Freehand has no sandbox. Model commands run with your permissions and nothing asks before executing. Its own SECURITY.md recommends a container or VM for untrusted code. The freedom to let the model decide is, at the permission layer, zero protection. Ship the container alongside the minimal harness, not instead of it.</p>
+
+<p>The paper ends by saying the next step is finding the capability boundary where the crutch becomes the cage. A practical answer today: check the model tier, shrink the tool surface to one, give the timeout back to the model, leave large files on disk, and put the bill where the model can read it. The remaining 200 words are enough.</p>""",
+},
+"ai-crypto-joint-statement-migration-2026": {
+    "slug": "ai-crypto-joint-statement-migration-2026",
+    "category": "security",
+    "date": "2026-12-06",
+    "updated": "2026-12-06",
+    "tags": ["Anthropic OpenAI statement", "P-256 migration", "post-quantum crypto", "AI cryptanalysis"],
+    "title": "Anthropic and OpenAI Break Silence Together: AI Found Cryptography Weaknesses, What To Do in the Next Seven Months | DevTools Blog",
+    "description": "A December 5, 2026 joint statement confirms that unreleased models from both labs separately found weaknesses in the underlying mathematics of cryptography in use, without naming an algorithm or publishing a method. This post separates the five confirmed facts from the N/2 to N/3 rumor, checks two December OpenSSH commits against a locally installed build, and ships runnable certificate inventory and security-bit arithmetic scripts to turn the first-half-of-2027 deadline into three steps you can start today.",
+    "keywords": "Anthropic OpenAI joint statement, AI found cryptography weakness, is P-256 safe, how to migrate to P-384, post quantum migration 2027, did AI break encryption, elliptic curve 128 bits down to 85, N/3 discrete log attack rumor, OpenSSH composite ML-DSA P384, ssh-mldsa87-p384 how to use, Chrome distrust P-256 CA 2027, certificate curve inventory script, how to audit TLS algorithms, crypto agility checklist, why NIST post quantum standards are unaffected, post quantum migration checklist 2026, how to audit certificate curves, how to check P-256 in TLS, hybrid ML-KEM X25519 tutorial, step by step P-384 migration",
+    "h1": "Anthropic and OpenAI Break Silence Together: AI Found Cryptography Weaknesses, What To Do in the Next Seven Months",
+    "summary": "The statement confirms a weakness but not which one. The rumor supplies numbers but no paper. What is actionable is turning the first half of 2027 into inventory, replacement and verification, starting now.",
+    "related": [("Why NSA singled out 256-bit elliptic curves", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("How the AI-breaks-RSA-2048 rumor unraveled", "blog/rsa-2048-ai-break-cirg-2026/"), ("385 Lean theorems and the post-quantum migration", "blog/pq-lattice-lean-385-theorems-2026/")],
+    "body": """<p>On December 5, Anthropic and OpenAI put an unusual sentence on one page: while testing unreleased models, researchers at both labs separately found weaknesses in some of the cryptography that protects the internet. The post reached number two on Hacker News the same day with 1,128 points and 752 comments, and Chinese outlets including QbitAI and JiQizhixin covered it as a rare joint announcement.</p>
+
+<p>This statement is worth reading sentence by sentence, less for what it says than for what it carefully declines to say.</p>
+
+<h2>Five confirmed things, four things left unsaid</h2>
+
+<p>Confirmed: the weaknesses are in the underlying mathematics and have always existed; they do not affect NIST post-quantum standards; they are not an immediate threat to the public; both labs reported them promptly to the US government and the government referred to the discoveries in its December 2 announcement; and both companies are bringing their own migration forward from several years away to the first half of 2027, with critical systems finishing earlier. The statement also clarifies that these weaknesses are unrelated to Anthropic's recent papers on lattice cryptography.</p>
+
+<p>What is missing is equally explicit: no algorithm or curve is named; no detail is given about what the models actually did; no method is published and none will be; no exact discovery timeline will be released. The original text is blunt about it: access to the findings has been restricted, security around the most capable models tightened, and methods and timelines withheld. Both companies also say they are increasing safeguards so their commercial and internal models cannot help develop new attacks on widely used cryptography.</p>
+
+<p>Read those two lists as one story and you get two wrong conclusions. The first is that internet encryption has fallen to AI. The second is that no immediate threat means no work to do. What the statement actually means is that defenders received a head start with a clear deadline.</p>
+
+<h2>N/2 to N/3: where the number comes from, and why it is not a finding</h2>
+
+<p>On December 5, John D. Cook published Cryptography rumors are getting more specific, consolidating two weeks of hints into a sharper claim: a new algorithm reduces the security of an N-bit elliptic curve key from N/2 bits to N/3 bits, while RSA is unchanged. Under that reading, 256-bit ECC drops from 128 bits to 85, and P-384 sits at exactly 128 bits. He also gives a cost intuition: 85 bits would still take enough energy to boil a lake, with back-of-envelope estimates between 10 million and 1 billion dollars, a three-order-of-magnitude spread.</p>
+
+<p>That is a rumor, not the statement. A December 4 timeline at int08h puts it plainly: nobody knows how badly P-256 is affected and no public paper explains what happened. That post arranges the week by date. On November 30, The Information reported that OpenAI chief research officer Mark Chen told researchers to steer clear of integer factorization, discrete logarithms, lattice problems and Boolean satisfiability with company models. On December 2, the NSA advisory appeared alongside post-quantum statements from Anthropic, OpenAI, Google, Amazon and Cloudflare. On December 3, Bruce Schneier said a reliable source told him P-256 was broken, while reminding readers that cryptographers use broken to mean reduced security margins, not an effortless attack. The same day, Chrome said it will distrust certificates issued by P-256 CA keys on March 15, 2027; Let's Encrypt recommended P-384 and RSA-3072 as client defaults and planned ML-DSA Merkle Tree certificates for early February 2027; and the UK NCSC confirmed a separate discovery affecting cryptography already in use without naming algorithms.</p>
+
+<p>Sort those sources by evidence and only two claims stand: the labs confirm a weakness and pulled the migration deadline forward, and the ecosystem is replacing P-256 one component at a time. The specific N/3 exponent is a plausible guess, not a citable result. Use it to prioritize, not to size capacity.</p>
+
+<h2>Why NIST standards are unaffected while migration accelerates</h2>
+
+<p>The joint statement is specific about post-quantum standards being unaffected, and the reason is mathematical. ML-KEM is built on module learning with errors over lattices and ML-DSA on short-vector lattice signatures; neither shares the structure of elliptic curve discrete logarithms. A weakened class of mathematics does not automatically transfer to those standards. The reverse is more important: once the classical curve layer is no longer a free safety net, hybrid classical plus post-quantum schemes in TLS, SSH and code signing become more urgent, not less.</p>
+
+<p>For developers, the first half of 2027 is not a headline date but a backwards schedule. From today, December 6, to June 30 is about seven months. Inventory, replacement and compatibility testing each need slack, especially for assets such as CA chains and SSH host keys that require coordination across teams.</p>
+
+<h2>The ecosystem already moved: two OpenSSH commits</h2>
+
+<p>On December 3, OpenSSH changed the default key type generated by ssh-keygen from Ed25519 to ECDSA on P-384, commit 5b63da24. On December 5 it added composite signatures as ssh-mldsa87-p384 and the matching certificate type, commit fc6f265, following draft-ietf-sshm-composite-sigs-01. The commit message says Not yet enabled by default, and the code is compiled only with WITH_OPENSSL.</p>
+
+<p>A local check makes the gap concrete. This machine runs OpenSSH_10.3p1 with OpenSSL 3.5.7; ssh -Q key lists ecdsa-sha2-nistp256 and ecdsa-sha2-nistp384 but no mldsa type at all. The December 5 commit is still on master, so installing 10.3 does not give you composite signatures. Trusting a headline and writing ssh-mldsa87-p384 into a config today produces an invalid key type.</p>
+
+<h2>Run this today: inventory your curves</h2>
+
+<p>This script uses only the standard library. It scans a directory of exported certificate text, SSH public keys and key files and groups them by string markers. In practice, export openssl x509 -noout -text and ssh-keygen -lf output into one directory and point the script there. Five fixed samples demonstrate the output.</p>
+
+<pre><code>import os, sys
+
+root = sys.argv[1] if len(sys.argv) &gt; 1 else "."
+CURVES = [
+    ("prime256v1", "P-256"),
+    ("secp256r1", "P-256"),
+    ("nistp256", "P-256"),
+    ("secp384r1", "P-384"),
+    ("nistp384", "P-384"),
+    ("mldsa87-p384", "ML-DSA+P384"),
+    ("mldsa44-ed25519", "ML-DSA+Ed25519"),
+    ("ssh-ed25519", "Ed25519"),
+]
+counts = {}
+for name in sorted(os.listdir(root)):
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        continue
+    text = open(path, encoding="utf-8", errors="replace").read()
+    hit = "-"
+    for token, label in CURVES:
+        if token in text:
+            hit = label
+            break
+    print(name, hit)
+    counts[hit] = counts.get(hit, 0) + 1
+print("SUMMARY", sorted(counts.items()))
+</code></pre>
+
+<pre><code>api.pem P-384
+client.pub Ed25519
+edge.pem P-256
+host_key.pub P-256
+ssh_host_mldsa87_p384_key.pub ML-DSA+P384
+SUMMARY [('Ed25519', 1), ('ML-DSA+P384', 1), ('P-256', 2), ('P-384', 1)]
+</code></pre>
+
+<p>The script classifies; it does not judge. Ed25519 also appeared in an anonymous source in the int08h timeline, so it gets its own bucket rather than being quietly filed as safe. A P-256 hit does not mean rip it out today. Split the inventory into CA chains, mTLS client certificates, SSH host keys and code signing certificates first: the replacement order is completely different for each.</p>
+
+<h2>Turn N/3 into numbers you can compare</h2>
+
+<p>The easiest misreading of the rumor is 128 down to 85. Security bits are logarithmic: one bit less doubles the work, and 42.67 bits less is a very large multiplier.</p>
+
+<pre><code>gap = 128 - 256 / 3
+print("P-256 security bits 128 -&gt; " + format(256 / 3, ".2f"))
+print("lost bits " + format(gap, ".2f"))
+print("work factor " + format(2 ** gap, ".3e"))
+print("P-384 under N/3 " + format(384 / 3, ".0f"))
+print("P-384 margin over old P-256 " + format(384 / 3 - 128, ".0f"))
+</code></pre>
+
+<pre><code>P-256 security bits 128 -&gt; 85.33
+lost bits 42.67
+work factor 6.981e+12
+P-384 under N/3 128
+P-384 margin over old P-256 0
+</code></pre>
+
+<p>Six point nine eight trillion times. That figure neither supports breaking it now nor explains why the NSA stayed away from P-256 for a decade. Under the rumor's arithmetic, P-384 lands back at the old P-256 level of 128 bits, which is why it went from too heavy to default inside a year.</p>
+
+<h2>Three steps, in dependency order</h2>
+
+<p>Inventory: export the public key algorithms and curves of live certificate chains, SSH host key types, code signing certificates and any curve allowlists hard-coded in client configs. Record who depends on each. Algorithm changes most often break old clients during the handshake.</p>
+
+<p>Replace: issue new leaf certificates and internal CAs with P-384 or RSA-3072. Generate new server keys on an OpenSSH version that actually supports composite signatures; until that version is deployed, keep ECDSA P-384 keys rather than pre-writing ssh-mldsa87-p384. On the TLS side, enable a hybrid key exchange such as X25519MLKEM768 so a classical curve no longer carries confidentiality alone.</p>
+
+<p>Verify: run a handshake with your oldest real client, confirm ALPN, cipher suite and chain all negotiate as expected, and turn the curve check into a CI assertion so a new certificate cannot silently reintroduce P-256. Chrome stops trusting P-256 CAs on March 15, 2027, slightly earlier than the statement's first half of 2027, which makes it the better internal deadline.</p>
+
+<p>Two labs withholding a finding and handing only the conclusion to the government is mature cryptographic practice. Systems earn trust by surviving repeated attempts to break them, not by never being tested. But for everyone using those systems, not an immediate threat and no action needed are separated by an entire migration cycle. The head start has been given. Do not spend it and then discover the SSH host keys were never replaced.</p>""",
+},
+
 "nsa-256-bit-ecc-rediscovery-2026": {
     "slug": "nsa-256-bit-ecc-rediscovery-2026",
     "category": "security",
