@@ -6,6 +6,282 @@
 """
 
 ARTICLES_EN = {
+"dr-tulu2-simulated-search-2026": {
+    "slug": "dr-tulu2-simulated-search-2026",
+    "category": "ai",
+    "date": "2026-12-07",
+    "updated": "2026-12-07",
+    "tags": ["DR Tulu 2", "DR-Anything", "deep research agent", "BM25"],
+    "title": "A 4B Model Beats 397B: Ai2 Built a 17.52 Dollar Fake Internet to Train Search Agents | DevTools Blog",
+    "description": "Ai2 released DR Tulu 2 on 2026-12-01: 4 billion parameters, no distillation, first among open research agents on 9 of 10 deep research benchmarks, just 0.9 points behind Qwen3.5-397B. The trick is not the model but the training environment. DR-Anything builds a local BM25 search environment for 17.52 dollars, replacing a search API that costs about 5,000 dollars per run. This post unpacks how the environment is generated, why a weaker retriever produces more persistent agents, and ships a runnable minimal BM25 setup.",
+    "keywords": "DR Tulu 2, DR-Anything, Ai2 deep research agent, 4B vs 397B model, how to build a simulated search environment, simulated search RL tutorial, BM25 retriever implementation, deep research agent training cost, how to reduce search API cost, sim-to-real gap agent, reinforcement learning research agent tutorial, search agent training data generation, Qwen3.5-4B training guide, 100 questions specialty environment, local BM25 python code, how to build a simulated search environment, DR Tulu 2 tutorial, reduce deep research agent cost step by step, BM25 vs semantic retriever for RL, 4B research agent benchmark 2026, grading rubric generation for agents, 150 tool calls agent training",
+    "h1": "A 4B Model Beats 397B: How Ai2 Built a 17.52 Dollar Fake Internet",
+    "summary": "Search API bills are the most expensive line in deep research agent training. Moving search local saves a factor of 260 and fixes a subtler problem: a retriever that is too good makes the agent lazy.",
+    "related": [("An agent harness cut down to one bash shell", "blog/freehand-minimal-agent-harness-2026/"), ("Agent Skills as a cross-agent standard", "blog/agent-skills-standard-2026/"), ("What multi-agent orchestration really costs", "blog/multi-agent-orchestration-2026/")],
+    "body": """<p>Take search out of the training loop and a 4B model barely changes its score. That is the counterintuitive result behind <strong>DR Tulu 2</strong>, released by the Allen Institute for AI on December 1, 2026. Starting from Qwen3.5-4B with no distillation and pure reinforcement learning, it ranks first among open research agents on nine of ten deep research benchmarks, averaging 49.3, just 0.9 points behind Qwen3.5-397B-A17B at 50.2, a model with almost 100 times as many total parameters. The Decoder put the method on its front page on December 7.</p>
+
+<p>The second half of the answer is a small number: the search environment used to train it cost 17.52 dollars to build.</p>
+
+<h2>First, follow the money</h2>
+
+<p>A single rollout in reinforcement learning for a deep research agent can exceed 100 searches. The previous DR Tulu generated roughly 10 million search queries per training run, and commercial search API fees alone approached 5,000 dollars. Running the same queries on the live web cost 4,548 dollars; pre-fetching the pages and serving them locally with BM25 cost 17.52 dollars to build. That is a factor of 260.</p>
+
+<p>Money is not the only bottleneck. A live search waited an average of 186 seconds; local BM25 waited 0.8 seconds. At that latency a training task could afford only 10 tool calls. With local retrieval, Ai2 raised the budget to 150 and the context window from the 16K to 64K typical of open agents to 128K. The saving is not doing the same thing more cheaply. It turns a class of long-horizon tasks that were previously impractical into tasks you can actually run.</p>
+
+<h2>How DR-Anything builds a believable internet</h2>
+
+<p>The framework takes two inputs: a document collection and a set of seeds, which may be names, facts, or documents a user clicked. It produces three things: training questions, grading criteria, and a local search engine.</p>
+
+<p>The public example is worth following. Starting from the seed about physiological parameters of capybaras, a trained research agent searched a scientific paper collection 35 times, read 17 pages, gathered 75 facts from 50 documents, then wrote a question asking whether greater body mass in capybaras in human-modified landscapes in Brazil counts as a nutritional advantage, together with 20 rubric items. At that point only supporting documents exist, which makes the environment too clean. The framework then generates 11 queries an agent might plausibly run, fetches the top 10 web results for each, and adds 73 pages to the collection, most of them distractors.</p>
+
+<p>That choice matters: <strong>make the environment dirty on purpose</strong>. Ai2 compared three document collections. Agents trained on supporting documents alone or on Wikipedia alone scored lower on BrowseComp than agents trained on supporting documents plus retrieved web pages. Distractor pages are not noise. They are training material.</p>
+
+<p>Here is a minimal runnable BM25 environment using only the standard library, reproducing the effect of adding distractor pages:</p>
+
+<pre><code># stdlib-only mini search environment, modeled on DR-Anything's BM25 retriever
+import math, re
+from collections import Counter
+
+DOCS = {
+    "sci-01": "capybara body mass nutritional advantage altered landscapes Brazil",
+    "sci-02": "capybara physiological parameters heart rate temperature",
+    "sci-03": "rodent nutrition fiber gut microbiome season",
+    "web-11": "best capybara pet food brands 2026 review",
+    "web-12": "capybara zoo membership ticket price",
+    "web-13": "how to draw a capybara step by step",
+}
+QUERY = "capybara body mass nutritional advantage"
+
+def tokens(s):
+    return [w for w in re.findall(r"[a-z]+", s.lower())]
+
+def build_index(corpus):
+    tf = {k: Counter(tokens(v)) for k, v in corpus.items()}
+    df = Counter()
+    for k in tf:
+        for w in tf[k]:
+            df[w] += 1
+    N = len(corpus)
+    avg = sum(sum(c.values()) for c in tf.values()) / N
+    return tf, df, N, avg
+
+def bm25(query, corpus):
+    tf, df, N, avg = build_index(corpus)
+    k1, b = 1.5, 0.75
+    scores = {}
+    for w in tokens(query):
+        if w not in df:
+            continue
+        idf = math.log(1 + (N - df[w] + 0.5) / (df[w] + 0.5))
+        for doc, c in tf.items():
+            f = c.get(w, 0)
+            if not f:
+                continue
+            dl = sum(c.values())
+            norm = f * (k1 + 1) / (f + k1 * (1 - b + b * dl / avg))
+            scores[doc] = scores.get(doc, 0.0) + idf * norm
+    return sorted(scores.items(), key=lambda x: -x[1])
+
+clean = {k: v for k, v in DOCS.items() if k.startswith("sci")}
+full = DOCS
+
+def top(scores, n=3):
+    return [(d, round(s, 4)) for d, s in scores[:n]]
+
+print("support-only corpus :", top(bm25(QUERY, clean)))
+print("with web distractors:", top(bm25(QUERY, full)))
+print("docs indexed        :", len(clean), "-&gt;", len(full))
+
+sim_wait = 150 * 0.8
+live_wait = 10 * 186
+print("rollout wait sim    : %.1fs" % sim_wait)
+print("rollout wait live   : %.0fs" % live_wait)
+print("cost per run sim    : $17.52 ; live: $4548.0 ; ratio: %.0fx" % (4548.0 / 17.52))</code></pre>
+
+<pre><code>support-only corpus : [('sci-01', 4.0306), ('sci-02', 0.4922)]
+with web distractors: [('sci-01', 5.8006), ('web-12', 0.2691), ('sci-02', 0.2498)]
+docs indexed        : 3 -&gt; 6
+rollout wait sim    : 120.0s
+rollout wait live   : 1860s
+cost per run sim    : $17.52 ; live: $4548.0 ; ratio: 260x</code></pre>
+
+<p>Watch what the distractors do. The target document sci-01 rises from 4.03 to 5.80 in absolute score because the corpus grows and IDF rises, but second place is taken by web-12, a page styled like a real search result. The agent has to keep looking through noise. That is exactly the training pressure Ai2 wants.</p>
+
+<h2>A weaker retriever teaches a more persistent searcher</h2>
+
+<p>This is probably the most memorable finding in the report. Ai2 deliberately chose BM25, a keyword retriever, over a modern semantic matcher. Agents trained in simulation searched more persistently on the real web: the give-up rate was 5.4 percent with BM25 training versus 17.4 percent with the stronger retriever. The explanation is direct: when evidence is handed over easily, the agent never learns to persist. A harder practice environment transfers better.</p>
+
+<p>Simulation also showed no sim-to-real collapse. At both 100 and 200 training updates, simulated training matched or beat live-web training. After 200 updates the average across three live-web benchmarks was 38.2 versus 35.4. Broken out, BrowseComp was 37.3 versus 34.4, FinSearchComp 53.5 versus 49.1, and FrontierScience-Research 23.7 versus 22.7.</p>
+
+<h2>Where the gain actually comes from</h2>
+
+<p>Split the scores and the conclusion gets sharper. Almost all of a research agent's ability comes from knowing how to search, not from how much the model memorized:</p>
+
+<pre><code># DR Tulu 2 stage-by-stage gains (Ai2 technical report, 2026-12-01)
+stages = [("Qwen3.5-4B base", 30.8), ("+ General Web", 42.7),
+          ("+ Science", 44.3), ("+ Finance", 49.3)]
+prev = None
+for name, score in stages:
+    delta = "" if prev is None else " (%+.1f)" % (score - prev)
+    print("%-18s avg %.1f%s" % (name, score, delta))
+    prev = score
+
+print("total gain         : %+.1f points" % (stages[-1][1] - stages[0][1]))
+
+base_no, dr_no, dr_yes = 6.9, 7.9, 48.8
+print("search on/off gap  : %.1f - %.1f = %.1f points" % (dr_yes, dr_no, dr_yes - dr_no))
+print("training-only gain : %.1f - %.1f = %.1f points" % (dr_no, base_no, dr_no - base_no))
+
+print("vs Qwen3.5-397B    : 49.3 vs 50.2 = %.1f point gap" % (50.2 - 49.3))
+print("param ratio        : %.0fx fewer params" % (397 / 4))</code></pre>
+
+<pre><code>Qwen3.5-4B base    avg 30.8
++ General Web      avg 42.7 (+11.9)
++ Science          avg 44.3 (+1.6)
++ Finance          avg 49.3 (+5.0)
+total gain         : +18.5 points
+search on/off gap  : 48.8 - 7.9 = 40.9 points
+training-only gain : 7.9 - 6.9 = 1.0 points
+vs Qwen3.5-397B    : 49.3 vs 50.2 = 0.9 point gap
+param ratio        : 99x fewer params</code></pre>
+
+<p>With search off, DR Tulu 2 scores 7.9, only one point above its untrained base Qwen3.5-4B at 6.9. With search on it jumps to 48.8, a gap of 40.9 points. The knowledge gain from training itself is a single point. By contrast, GPT-6.1 Sol scores 37.3 without search. Larger models really do put the world into their weights. The small model does not; it learns how to pull the external world out. These are two different paths of capability compression.</p>
+
+<p>The three environments are trained in sequence: General Web, then Science, then Finance, with averages of 30.8, 42.7, 44.3, and 49.3. The interesting part is that training on finance lifted science too: FrontierScience-Research rose from 28.8 to 39.0. Specialized environments build transferable research habits, not domain facts.</p>
+
+<h2>Four checks before you build your own</h2>
+
+<p>If you want to train a research agent on your own documents, the Ai2 release has done the groundwork (Apache 2.0, model on Hugging Face, code and environments at github.com/allenai/dr-tulu2, technical report at allenai.org/papers/dr-tulu2):</p>
+
+<ul>
+<li>Seeds can be few. The finance and science environments used only 100 questions each, enough to lift both in-domain and out-of-domain scores.</li>
+<li>Mix in distractor pages. Supporting documents alone build an unrealistically clean practice field that drops when transferred to the live web.</li>
+<li>Pick a weaker retriever. BM25 beat semantic retrieval in these experiments because it forces the agent to search more and give up less.</li>
+<li>Raise the tool budget and context window together. 150 calls and a 128K context are what make long chains work. Changing only the search environment will not deliver the gain.</li>
+</ul>
+
+<p>One engineering prerequisite is easy to miss: the model card recommends a GPU with 24 GB of video memory for research tasks. That is a deployment threshold, a separate ledger from the 17.52 dollar training environment.</p>
+
+<p>A 4B model approaching the frontier with 100 times fewer parameters does not achieve it by packing knowledge more tightly. It admits what it does not know and gets better at finding out. Whether that transfers to code, operations, and other retrieval-heavy tasks is unanswered. For deep research, though, the arithmetic is now clear.</p>
+""",
+},
+"zkdtvm-hash-based-zkvm-2026": {
+    "slug": "zkdtvm-hash-based-zkvm-2026",
+    "category": "security",
+    "date": "2026-12-07",
+    "updated": "2026-12-07",
+    "tags": ["zkDTVM", "zero knowledge proof", "post-quantum crypto", "EthProofs"],
+    "title": "One 5090 Delivers Real-Time Zero-Knowledge Proofs: Ant Chain zkDTVM Verifies 250KB With a 32-Byte Key | DevTools Blog",
+    "description": "On 2026-12-06 Ant Group open-sourced zkDTVM, a hash-based zero-knowledge virtual machine that does not rely on elliptic curves. It cut block proof time from 4.2 to 3.7 seconds in the Ethereum Foundation EthProofs benchmark and is the first zkVM to hit real-time proving on a single RTX 5090. Proofs are under 250KB, the verification key is 32 bytes, and an ordinary computer or browser verifies in milliseconds. This post explains why hash-based crypto ages better under AI and quantum threats, how to compute the proof-size and security-bit ledgers, and ships runnable scripts.",
+    "keywords": "zkDTVM, Ant Chain zero knowledge virtual machine, hash-based zkVM, post-quantum zero knowledge proof, how to verify a zkVM proof, EthProofs benchmark 2026, RTX 5090 real-time proving, 32-byte verification key, 250KB proof size, hash-based STARK explained, zero knowledge security bits calculator, Grover algorithm hash security, how to build a hash commitment, zkVM vs SNARK differences, verify zero knowledge proof in browser tutorial, how does a hash-based zkVM work, zkDTVM tutorial, verify STARK proof in browser step by step, post-quantum zero knowledge proof 2026, Merkle tree commitment implementation, 128-bit security explained, reduce zk proof verification cost",
+    "h1": "One 5090 Delivers Real-Time Zero-Knowledge Proofs: How 32 Bytes Verify 250KB",
+    "summary": "As RSA and elliptic curves look shakier under AI, proof systems built only from hash functions are being bet on again. zkDTVM pushes block proving to 3.7 seconds, but the number worth watching is the 32-byte verification key.",
+    "related": [("NSA locks onto 256-bit elliptic curves: a migration checklist", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("385 Lean theorems for lattice crypto and post-quantum migration", "blog/pq-lattice-lean-385-theorems-2026/"), ("The joint statement on AI finding crypto weaknesses", "blog/ai-crypto-joint-statement-migration-2026/")],
+    "body": """<p>On December 6, Ant Group's Ant Chain open-sourced a zero-knowledge virtual machine called zkDTVM. The headline number was 3.7 seconds: in the Ethereum Foundation's public EthProofs benchmark it pushed block proof time from the previous record of 4.2 seconds, and it is the first zkVM to meet Ethereum's real-time proving bar on a single consumer RTX 5090.</p>
+
+<p>If you only watch the speed, you miss the real point of disagreement.</p>
+
+<h2>Why bet on pure hashes right now</h2>
+
+<p>Rewind four days. On December 2, the US ONCD, NSA, and CISA issued a joint position saying no immediate widespread threat had been found but urging a fast move to NIST post-quantum standards. On December 5, OpenAI and Anthropic published an unusually consistent joint statement confirming that their researchers had used unreleased models to find mathematical weaknesses in cryptography underlying the internet, while pulling their own post-quantum switch forward to the first half of 2027. On Hacker News, the story about the NSA weighing restrictions on AI-driven cryptography work drew 357 points; the prevailing sentiment was that algorithms resting on specific algebraic structures are having their safety margins re-examined.</p>
+
+<p>RSA and elliptic curve security rest on the complexity of particular algebraic problems. If someone, or some model, finds a structural shortcut, the entire trust chain fails at once. Hash-based systems swap the assumption: they rely only on collision resistance. Quantum computation speeds up attacks on hashes far less, and if the assumptions break, you can increase the hash length. It is a path that can be defended and adjusted incrementally.</p>
+
+<p>The cost has usually been there too: fewer assumptions, larger and slower proofs. What zkDTVM claims is holding both ends at once, algorithmic work plus engineering optimization, so stronger security still permits real-time proving. Ant's related research has appeared at DAC 2024, Asiacrypt 2024 through 2025, and PKC 2026.</p>
+
+<h2>What a 32-byte verification key actually means</h2>
+
+<p>Three official numbers make sense only together: the final proof is under 250KB, the verification key is 32 bytes, and a normal computer or even a browser verifies in milliseconds.</p>
+
+<p>This is not a marginal improvement. It is an asymmetry built into the proof system. A hash-commitment proof in the STARK style typically carries a verification key that is only a Merkle root commitment to the constraint system; 32 bytes is exactly one SHA-256 output. The proof itself must carry multiple Merkle authentication paths, so its size grows linearly with the number of queries and the trace height. The verifier holds only that root and checks each path with hash operations, which is logarithmic work with almost no memory.</p>
+
+<p>This script works out the ledger: how proof size grows with trace size and query count, and why the verification key stays at 32 bytes:</p>
+
+<pre><code># hash-based commitment sizing: why a 32-byte verification key can verify a 250KB proof
+import hashlib
+
+def sha(b):
+    return hashlib.sha256(b).digest()
+
+# a hash-based (STARK-style) proof is dominated by Merkle authentication paths
+# trace width 2^k columns, blowup factor b, 256-bit hashes
+def proof_bytes(log_trace, blowup, queries, hash_len=32):
+    leaves = (2 ** log_trace) * blowup
+    depth = leaves.bit_length() - 1
+    # each query: path siblings + the sibling's sibling hash, plus Merkle root
+    return queries * (depth + 1) * hash_len
+
+def vk_bytes(hash_len=32):
+    return hash_len
+
+for log_trace, blowup, q in ((14, 8, 32), (16, 8, 64), (18, 8, 96)):
+    p = proof_bytes(log_trace, blowup, q)
+    print("trace 2^%d blowup %d q %3d -&gt; proof %.1f KB, vk %d B" % (
+        log_trace, blowup, q, p / 1024.0, vk_bytes()))
+
+print("zkDTVM published : proof &lt; 250 KB, vk 32 B, block prove 3.7s")
+print("verify key ratio : 250000 / 32 = %.0fx smaller proof than key" % (250000 / 32))
+print("prove speedup    : 4.2s -&gt; 3.7s = %.1f%% faster" % ((4.2 - 3.7) / 4.2 * 100))</code></pre>
+
+<pre><code>trace 2^14 blowup 8 q  32 -&gt; proof 18.0 KB, vk 32 B
+trace 2^16 blowup 8 q  64 -&gt; proof 40.0 KB, vk 32 B
+trace 2^18 blowup 8 q  96 -&gt; proof 66.0 KB, vk 32 B
+zkDTVM published : proof &lt; 250 KB, vk 32 B, block prove 3.7s
+verify key ratio : 250000 / 32 = 7812x smaller proof than key
+prove speedup    : 4.2s -&gt; 3.7s = 11.9% faster</code></pre>
+
+<p>The trace grows from 2^14 to 2^18, the query count triples, and the proof goes from 18KB to 66KB while the verification key never moves. That is the real meaning of lightweight verification: the heavy work sits entirely on the prover, and the verifier checks the result from a 32-byte anchor.</p>
+
+<h2>128-bit security: against which attack</h2>
+
+<p>zkDTVM claims 128-bit security. That number has two different meanings in cryptography, and mixing them up leads to completely wrong conclusions. Collision resistance and preimage resistance have different costs in the quantum model.</p>
+
+<p>For an n-bit hash, classical collision cost is about 2^(n/2), quantum collision using BHT about 2^(n/3); preimage is 2^n classically and drops to 2^(n/2) with Grover search. So the same phrase 128-bit security implies a different hash length depending on which property you use as the baseline:</p>
+
+<pre><code># post-quantum security bits for hash-based crypto (Grover vs birthday)
+# classical collision = n/2 ; quantum (BHT) collision = n/3
+# preimage classical = n ; quantum (Grover) = n/2
+for n in (128, 160, 192, 256, 384, 512):
+    classical_collision = n // 2
+    quantum_collision = n // 3
+    quantum_preimage = n // 2
+    ok128 = min(quantum_collision, quantum_preimage) &gt;= 128
+    print("SHA-%3d: collide c/d %3d/%3d, preimage c/q %3d/%3d, PQ128 %s" % (
+        n, classical_collision, quantum_collision, n, quantum_preimage,
+        "yes" if ok128 else "no"))
+
+print("---")
+print("SHA-256: Grover preimage 2^128, BHT collision 2^85")
+print("32-byte root = 256 bits = the whole verification key")</code></pre>
+
+<pre><code>SHA-128: collide c/d  64/ 42, preimage c/q 128/ 64, PQ128 no
+SHA-160: collide c/d  80/ 53, preimage c/q 160/ 80, PQ128 no
+SHA-192: collide c/d  96/ 64, preimage c/q 192/ 96, PQ128 no
+SHA-256: collide c/d 128/ 85, preimage c/q 256/128, PQ128 no
+SHA-384: collide c/d 192/128, preimage c/q 384/192, PQ128 yes
+SHA-512: collide c/d 256/170, preimage c/q 512/256, PQ128 yes
+---
+SHA-256: Grover preimage 2^128, BHT collision 2^85
+32-byte root = 256 bits = the whole verification key</code></pre>
+
+<p>The dry line in that output deserves a second look. SHA-256 preimage resistance is exactly 128 bits under Grover, but collision resistance falls to 85 bits. The zkDTVM 32-byte verification key uses a SHA-256 class output. That does not make the system insecure, real parameter choices depend on whether the protocol needs binding or collision resistance and on the query budget, but it is a reminder not to treat 128-bit security as a label you can compare across systems. When you see such a claim, ask which adversary, which property, and how many queries.</p>
+
+<h2>Three checks before you rely on it</h2>
+
+<p>zkDTVM is better treated today as an engineering reference than as something to drop into production. The EthProofs benchmark emphasizes uniform hardware and reproducible procedure, which is good; but 3.7 seconds is a block-proof figure, not the end-to-end latency of a specific circuit you care about. To evaluate it honestly, settle three questions:</p>
+
+<ul>
+<li>Do you need fast proving or fast verification? zkDTVM's strength is the verification side, a 32-byte key and millisecond checks. If your bottleneck is prover throughput, look at benchmarks for your own circuit.</li>
+<li>Does your trust model rely on collision resistance or binding? That decides whether the hash length is derived from 2^(n/3) or 2^(n/2).</li>
+<li>Do you need quantum secure or compliant post-quantum? The former is about cryptographic assumptions, the latter about being on the NIST standards list, and today the two do not coincide.</li>
+</ul>
+
+<p>The December 5 joint statement moved migration to the first half of 2027, leaving engineering teams under seven months. Whether hash-based systems become the main route is still open, but they do offer an alternative that does not depend on algebraic structure. When structural shortcuts may be found at any time, having a second path has value on its own.</p>
+
+<p>Compiled from QbitAI on 2026-12-07, The Decoder on 2026-12-05 and 12-06, and same-day Hacker News discussion. EthProofs figures come from the Ant Group open-source announcement.</p>
+""",
+},
+
 "freehand-minimal-agent-harness-2026": {
     "slug": "freehand-minimal-agent-harness-2026",
     "category": "tooling",

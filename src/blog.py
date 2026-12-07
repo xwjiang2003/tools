@@ -50,6 +50,282 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "dr-tulu2-simulated-search-2026",
+    "category": "ai",
+    "date": "2026-12-07",
+    "updated": "2026-12-07",
+    "tags": ["DR Tulu 2", "DR-Anything", "Deep Research Agent", "BM25"],
+    "title": "4B 模型打赢 397B：Ai2 用 17.52 美元的山寨互联网训练检索智能体 | DevTools 博客",
+    "description": "Ai2 于 2026-12-01 发布 DR Tulu 2：4B 参数、无蒸馏，在 10 个深度研究基准中的 9 个拿下开放权重第一，距离 Qwen3.5-397B 只差 0.9 分。关键不在模型而在训练环境——DR-Anything 用 17.52 美元自建本地 BM25 搜索环境替代每次约 5000 美元的商用搜索 API。本文拆解环境如何生成、为什么更弱的检索器反而训练出更强的搜索毅力，并给出可运行的最小 BM25 环境。",
+    "keywords": "DR Tulu 2, DR-Anything, Ai2 深度研究智能体, 4B 模型 397B 对比, 如何自建搜索训练环境, 模拟搜索环境 RL 教程, BM25 检索器实现, deep research agent 训练成本, 如何降低搜索 API 费用, sim-to-real gap 智能体, 强化学习研究智能体实操, search agent 训练数据生成, Qwen3.5-4B 微调教程, 100 条问题专项环境, 本地 BM25 python 代码, how to build a simulated search environment, DR Tulu 2 tutorial, reduce deep research agent cost step by step, BM25 vs semantic retriever for RL, 4B research agent benchmark 2026, grading rubric generation for agents, 150 tool calls agent training",
+    "h1": "4B 模型打赢 397B：17.52 美元的山寨互联网是怎么造出来的",
+    "summary": "搜索 API 才是深度研究智能体训练里最贵的那一项。把搜索搬到本地，不只省了 260 倍的钱，还顺手解决了检索器太强导致智能体变懒的问题。",
+    "related": [("把 Agent 脚手架拆到只剩一个 bash", "blog/freehand-minimal-agent-harness-2026/"), ("Agent Skills 跨代理标准", "blog/agent-skills-standard-2026/"), ("多智能体编排的真实成本", "blog/multi-agent-orchestration-2026/")],
+    "body": """<p>把搜索从训练回路里拿掉，4B 模型的成绩几乎不变——这是一道反直觉的题。Ai2（Allen Institute for AI）在 2026 年 12 月 1 日发布的 <strong>DR Tulu 2</strong> 给出了答案的一半：这个从 Qwen3.5-4B 起步、不经任何蒸馏、纯靠强化学习练出来的研究智能体，在十个深度研究基准里有九个拿下开放权重第一，平均分 49.3，距离总参数量近乎它 100 倍的 Qwen3.5-397B-A17B（50.2）只差 0.9 分。The Decoder 在 12 月 7 日把这套方法放上头条。</p>
+
+<p>另一半答案藏在一个不起眼的数字里：训练它所用的搜索环境，搭建成本 17.52 美元。</p>
+
+<h2>先算清楚钱花在哪</h2>
+
+<p>深度研究智能体的强化学习，一次 rollout 往往要搜 100 次以上。Ai2 上一代 DR Tulu 的单次训练大约产生 1000 万次搜索查询，光是商用搜索 API 的账单就接近 5000 美元。同一批查询走真实网络要花 4548 美元，而把网页预先抓下来在本地用 BM25 检索，环境搭建只花了 17.52 美元——差 260 倍。</p>
+
+<p>钱不是唯一的瓶颈。真实搜索平均每次等待 186 秒，本地 BM25 是 0.8 秒。等待时间长到这个程度，训练时一个任务只能给 10 次工具调用；换成本地检索，Ai2 给到了 150 次，上下文窗口从同类开放智能体常见的 16K–64K 提到 128K。换句话说，省下来的不是同一件事的钱，而是把一类原本做不了的长链条任务变成了可做。</p>
+
+<h2>DR-Anything 怎么造一个以假乱真的互联网</h2>
+
+<p>框架的输入只有两样：一批文档，一组种子（人名、事实、用户点过的文档都行）。输出是三件东西——训练题、评分标准、本地搜索引擎。</p>
+
+<p>具体流程值得照着做。Ai2 给的公开例子从种子「capybara 的生理参数」开始：一个已经训练过的研究智能体在科学论文集合里搜了 35 次、读了 17 页、从 50 份文档里攒出 75 条事实，然后自己写出一道题——「在巴西人为改造景观中体重更大的水豚，能否算作一种营养优势？」——并附上 20 条评分细则。到这一步只有支撑文档，太干净了，题会变得过于简单。于是框架再生成 11 个智能体可能会搜的查询，各取真实网页前 10 条，把 73 个页面塞进文档集合，其中大部分是干扰项。</p>
+
+<p>这里的取舍很关键：<strong>故意把环境做脏</strong>。Ai2 对比了三种文档集合，只用支撑文档或只用维基百科训练出来的智能体，BrowseComp 成绩都低于用「支撑文档 + 检索到的真实网页」训练的那一组。干扰页不是噪音，是训练材料。</p>
+
+<p>下面这段是最小可运行的 BM25 环境，标准库即可，不需要装任何包。它复现了「加干扰页」这一步对检索结果的影响：</p>
+
+<pre><code># stdlib-only mini search environment, modeled on DR-Anything's BM25 retriever
+import math, re
+from collections import Counter
+
+DOCS = {
+    "sci-01": "capybara body mass nutritional advantage altered landscapes Brazil",
+    "sci-02": "capybara physiological parameters heart rate temperature",
+    "sci-03": "rodent nutrition fiber gut microbiome season",
+    "web-11": "best capybara pet food brands 2026 review",
+    "web-12": "capybara zoo membership ticket price",
+    "web-13": "how to draw a capybara step by step",
+}
+QUERY = "capybara body mass nutritional advantage"
+
+def tokens(s):
+    return [w for w in re.findall(r"[a-z]+", s.lower())]
+
+def build_index(corpus):
+    tf = {k: Counter(tokens(v)) for k, v in corpus.items()}
+    df = Counter()
+    for k in tf:
+        for w in tf[k]:
+            df[w] += 1
+    N = len(corpus)
+    avg = sum(sum(c.values()) for c in tf.values()) / N
+    return tf, df, N, avg
+
+def bm25(query, corpus):
+    tf, df, N, avg = build_index(corpus)
+    k1, b = 1.5, 0.75
+    scores = {}
+    for w in tokens(query):
+        if w not in df:
+            continue
+        idf = math.log(1 + (N - df[w] + 0.5) / (df[w] + 0.5))
+        for doc, c in tf.items():
+            f = c.get(w, 0)
+            if not f:
+                continue
+            dl = sum(c.values())
+            norm = f * (k1 + 1) / (f + k1 * (1 - b + b * dl / avg))
+            scores[doc] = scores.get(doc, 0.0) + idf * norm
+    return sorted(scores.items(), key=lambda x: -x[1])
+
+clean = {k: v for k, v in DOCS.items() if k.startswith("sci")}
+full = DOCS
+
+def top(scores, n=3):
+    return [(d, round(s, 4)) for d, s in scores[:n]]
+
+print("support-only corpus :", top(bm25(QUERY, clean)))
+print("with web distractors:", top(bm25(QUERY, full)))
+print("docs indexed        :", len(clean), "-&gt;", len(full))
+
+sim_wait = 150 * 0.8
+live_wait = 10 * 186
+print("rollout wait sim    : %.1fs" % sim_wait)
+print("rollout wait live   : %.0fs" % live_wait)
+print("cost per run sim    : $17.52 ; live: $4548.0 ; ratio: %.0fx" % (4548.0 / 17.52))</code></pre>
+
+<pre><code>support-only corpus : [('sci-01', 4.0306), ('sci-02', 0.4922)]
+with web distractors: [('sci-01', 5.8006), ('web-12', 0.2691), ('sci-02', 0.2498)]
+docs indexed        : 3 -&gt; 6
+rollout wait sim    : 120.0s
+rollout wait live   : 1860s
+cost per run sim    : $17.52 ; live: $4548.0 ; ratio: 260x</code></pre>
+
+<p>注意干扰页进来的后果：目标文档 sci-01 的绝对分数反而从 4.03 升到了 5.80（语料变大、IDF 上升），但第二名被一条真实网页风格的噪音 web-12 挤掉了。智能体必须在噪声里继续找，这正是 Ai2 想要的训练压力。</p>
+
+<h2>更弱的检索器，教出更顽固的搜索者</h2>
+
+<p>这大概是整篇报告里最值得记住的发现。Ai2 故意选了 BM25 这种关键词检索，而不是能按语义匹配的现代检索模型。结果模拟训练出来的智能体在真实网页上更肯搜：用它训练的放弃率 5.4%，用强检索器训练的放弃率 17.4%。解释很直接——证据太容易拿到，智能体就学不会坚持；练习环境难一点，迁移到真实环境反而更耐用。</p>
+
+<p>模拟训练也没有出现常见的 sim-to-real 坍塌。在 100 步和 200 步两个检查点，模拟训练都不输真实网络训练；200 步后三项真实网页基准的平均分是 38.2 对 35.4。分项看，BrowseComp 37.3 对 34.4，金融研究 FinSearchComp 53.5 对 49.1，科学前沿 FrontierScience-Research 23.7 对 22.7。</p>
+
+<h2>收益到底来自哪里</h2>
+
+<p>把分数拆开看，结论会更尖锐。研究智能体的能力几乎全部来自「会用搜索」这件事本身，而不是模型记住了多少东西：</p>
+
+<pre><code># DR Tulu 2 stage-by-stage gains (Ai2 technical report, 2026-12-01)
+stages = [("Qwen3.5-4B base", 30.8), ("+ General Web", 42.7),
+          ("+ Science", 44.3), ("+ Finance", 49.3)]
+prev = None
+for name, score in stages:
+    delta = "" if prev is None else " (%+.1f)" % (score - prev)
+    print("%-18s avg %.1f%s" % (name, score, delta))
+    prev = score
+
+print("total gain         : %+.1f points" % (stages[-1][1] - stages[0][1]))
+
+base_no, dr_no, dr_yes = 6.9, 7.9, 48.8
+print("search on/off gap  : %.1f - %.1f = %.1f points" % (dr_yes, dr_no, dr_yes - dr_no))
+print("training-only gain : %.1f - %.1f = %.1f points" % (dr_no, base_no, dr_no - base_no))
+
+print("vs Qwen3.5-397B    : 49.3 vs 50.2 = %.1f point gap" % (50.2 - 49.3))
+print("param ratio        : %.0fx fewer params" % (397 / 4))</code></pre>
+
+<pre><code>Qwen3.5-4B base    avg 30.8
++ General Web      avg 42.7 (+11.9)
++ Science          avg 44.3 (+1.6)
++ Finance          avg 49.3 (+5.0)
+total gain         : +18.5 points
+search on/off gap  : 48.8 - 7.9 = 40.9 points
+training-only gain : 7.9 - 6.9 = 1.0 points
+vs Qwen3.5-397B    : 49.3 vs 50.2 = 0.9 point gap
+param ratio        : 99x fewer params</code></pre>
+
+<p>关掉搜索，DR Tulu 2 只有 7.9 分，比它没训练过的底座 Qwen3.5-4B 的 6.9 分高 1 分；打开搜索，跳到 48.8 分，差 40.9 分。而训练本身带来的「裸知识」增长只有 1 分。相比之下，GPT-6.1 Sol 不搜也有 37.3 分——大模型确实把世界装进了权重，小模型没有，它学会的是怎么把外部世界翻出来。这是两种完全不同的能力压缩路径。</p>
+
+<p>三个阶段的环境是串着练的：General Web → Science → Finance，平均分 30.8 → 42.7 → 44.3 → 49.3。有意思的是最后练金融，科学题也跟着涨了：FrontierScience-Research 从 28.8 到 39.0。专项环境练出来的是可迁移的研究习惯，不是领域知识点。</p>
+
+<h2>自己动手的四条清单</h2>
+
+<p>如果你打算给自己的文档集训练一个研究智能体，Ai2 这批开源物料（Apache 2.0，模型在 Hugging Face，代码和训练环境在 github.com/allenai/dr-tulu2，技术报告 allenai.org/papers/dr-tulu2）已经把路铺好了：</p>
+
+<ul>
+<li>种子不用多。金融和科学两个专项环境各只用了 100 道题，就足以把专项分数乃至域外分数推上去。</li>
+<li>文档集合一定要掺干扰页。只喂支撑文档会造出过于干净的练习场，迁移到真实网页会掉分。</li>
+<li>检索器选弱一点。BM25 在这批实验里优于语义检索，原因是它逼着智能体多搜、少放弃。</li>
+<li>把工具调用预算和上下文窗口一起放大。150 次调用、128K 上下文是这次能跑通长链条的前提，只换搜索环境不改预算，收益吃不到。</li>
+</ul>
+
+<p>还有一条容易被忽略的工程前提：官方模型卡建议研究任务用 24GB 显存的 GPU。这是部署层面的门槛，跟训练环境的 17.52 美元是两笔账，别混在一起算。</p>
+
+<p>一个 4B 模型用 100 倍少的参数逼近前沿，靠的不是把知识塞得更紧，而是承认自己不知道、然后更会找。这套思路能不能推广到代码、运维这些同样依赖检索的任务，报告里没回答。但至少在深度研究这件事上，账已经算得很清楚了。</p>
+""",
+},
+{
+    "slug": "zkdtvm-hash-based-zkvm-2026",
+    "category": "security",
+    "date": "2026-12-07",
+    "updated": "2026-12-07",
+    "tags": ["zkDTVM", "零知识证明", "后量子密码", "EthProofs"],
+    "title": "一张 5090 跑出实时零知识证明：蚂蚁链 zkDTVM 开源，32 字节密钥验 250KB 证明 | DevTools 博客",
+    "description": "2026-12-06 蚂蚁数科开源 zkDTVM：纯哈希路线、不依赖椭圆曲线的零知识证明虚拟机，在以太坊基金会 EthProofs 基准里把区块证明时间从 4.2 秒压到 3.7 秒，首个在单张 RTX 5090 上达到实时证明标准。证明小于 250KB，验证密钥只有 32 字节，普通电脑甚至浏览器可毫秒级验证。本文拆开纯哈希密码学为何在 AI 与量子威胁下更稳、证明大小与安全位数的账怎么算，并给出可运行核算脚本。",
+    "keywords": "zkDTVM, 蚂蚁链零知识证明虚拟机, 纯哈希 zkVM, 后量子零知识证明, 如何验证 zkVM 证明, EthProofs 基准 2026, RTX 5090 实时证明, 32 字节验证密钥, 250KB 证明大小, hash-based STARK 原理, 零知识证明安全位数计算, Grover 算法 哈希安全, 如何自建哈希承诺, zkVM 与 SNARK 区别, 浏览器验证零知识证明教程, how does a hash-based zkVM work, zkDTVM tutorial, verify STARK proof in browser step by step, post-quantum zero knowledge proof 2026, Merkle tree commitment implementation, 128-bit security explained, reduce zk proof verification cost",
+    "h1": "一张 5090 跑出实时零知识证明：32 字节密钥如何验完 250KB",
+    "summary": "当 RSA 和椭圆曲线都在 AI 面前变得可疑，只用哈希函数的证明系统重新被押注。zkDTVM 把区块证明拖进 3.7 秒，但真正值得看的是验证端那 32 字节。",
+    "related": [("NSA 锁定 256 位椭圆曲线：密码迁移清单", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("格密码 385 条 Lean 定理与后量子迁移", "blog/pq-lattice-lean-385-theorems-2026/"), ("AI 发现密码学弱点的联合声明", "blog/ai-crypto-joint-statement-migration-2026/")],
+    "body": """<p>12 月 6 日，蚂蚁数科旗下蚂蚁链开源了零知识证明虚拟机 zkDTVM。当天最抓眼球的数字是 3.7 秒——在以太坊基金会发起的 EthProofs 公开基准里，它把区块证明时间从此前 4.2 秒的纪录往前推了一步，也是首个在单张消费级 RTX 5090 上达到以太坊实时证明标准的 zkVM。</p>
+
+<p>但如果你只盯着速度，会错过这件事真正的分歧点。</p>
+
+<h2>为什么在这个时点押注纯哈希</h2>
+
+<p>把时间往回拨四天。12 月 2 日，美国 ONCD、NSA 和 CISA 联合表态，称暂未发现迫在眉睫的广泛威胁，但敦促尽快迁移到 NIST 后量子标准；12 月 5 日，OpenAI 与 Anthropic 罕见地发出口径一致的联合声明，确认各自研究人员用未发布模型发现了互联网常用密码学底层的数学弱点，同时把自家系统的后量子切换提前到 2027 年上半年。Hacker News 上「NSA 权衡限制 AI 驱动的密码学研究」拿到 357 分，讨论的核心情绪是：依赖特定代数结构的算法，其安全边际正在被重新评估。</p>
+
+<p>RSA 和椭圆曲线的安全性建立在特定代数问题的计算复杂性上。一旦有人（或者某个模型）找到结构性捷径，整条信任链会同时失效。纯哈希路线换了一个假设：只依赖哈希函数的抗碰撞性。量子计算对哈希的加速有限，而且真出问题还能通过加长哈希输出补——这是一条工程上可退可进的路。</p>
+
+<p>代价通常也在那里：纯哈希方案的安全假设少，证明却往往更大、更慢。zkDTVM 声称的突破就是把这两头同时按住——算法创新加工程优化，让安全性提高的同时还能实时证明。蚂蚁数科的相关研究此前出现在 DAC 2024、Asiacrypt 2024–2025、PKC 2026。</p>
+
+<h2>32 字节的验证密钥，意味着什么</h2>
+
+<p>官方给的三个数字放一起看才有意义：最终证明小于 250KB，验证密钥 32 字节，验证方在普通电脑甚至浏览器里毫秒级完成。</p>
+
+<p>这不是小数点后的优化，是证明系统结构决定的不对称。哈希承诺型（STARK 风格）证明的验证密钥通常只是一个对约束系统的 Merkle 根承诺，32 字节正好是一个 SHA-256 输出；而证明本身要携带多条 Merkle 认证路径，体积随查询数和轨迹高度线性增长。验证方只需持有那个根，逐条检查路径哈希——计算量是对数级，内存几乎可以忽略。</p>
+
+<p>下面这段脚本把这笔账拆开算：证明大小随轨迹规模与查询数怎么涨，而验证密钥为什么始终停在 32 字节：</p>
+
+<pre><code># hash-based commitment sizing: why a 32-byte verification key can verify a 250KB proof
+import hashlib
+
+def sha(b):
+    return hashlib.sha256(b).digest()
+
+# a hash-based (STARK-style) proof is dominated by Merkle authentication paths
+# trace width 2^k columns, blowup factor b, 256-bit hashes
+def proof_bytes(log_trace, blowup, queries, hash_len=32):
+    leaves = (2 ** log_trace) * blowup
+    depth = leaves.bit_length() - 1
+    # each query: path siblings + the sibling's sibling hash, plus Merkle root
+    return queries * (depth + 1) * hash_len
+
+def vk_bytes(hash_len=32):
+    return hash_len
+
+for log_trace, blowup, q in ((14, 8, 32), (16, 8, 64), (18, 8, 96)):
+    p = proof_bytes(log_trace, blowup, q)
+    print("trace 2^%d blowup %d q %3d -&gt; proof %.1f KB, vk %d B" % (
+        log_trace, blowup, q, p / 1024.0, vk_bytes()))
+
+print("zkDTVM published : proof &lt; 250 KB, vk 32 B, block prove 3.7s")
+print("verify key ratio : 250000 / 32 = %.0fx smaller proof than key" % (250000 / 32))
+print("prove speedup    : 4.2s -&gt; 3.7s = %.1f%% faster" % ((4.2 - 3.7) / 4.2 * 100))</code></pre>
+
+<pre><code>trace 2^14 blowup 8 q  32 -&gt; proof 18.0 KB, vk 32 B
+trace 2^16 blowup 8 q  64 -&gt; proof 40.0 KB, vk 32 B
+trace 2^18 blowup 8 q  96 -&gt; proof 66.0 KB, vk 32 B
+zkDTVM published : proof &lt; 250 KB, vk 32 B, block prove 3.7s
+verify key ratio : 250000 / 32 = 7812x smaller proof than key
+prove speedup    : 4.2s -&gt; 3.7s = 11.9% faster</code></pre>
+
+<p>轨迹从 2^14 涨到 2^18、查询数翻三倍，证明从 18KB 涨到 66KB，验证密钥纹丝不动。这就是「验证轻量化」的真实含义：重活全在证明方，验证方拿一个 32 字节的锚点就能复核。</p>
+
+<h2>128 位安全，得先问是对哪种攻击</h2>
+
+<p>zkDTVM 宣称满足 128 位安全性。这个数字在密码学里有两个不同的口径，混淆它们会得出完全错误的结论：抗碰撞和抗原像，在量子模型下的代价并不一样。</p>
+
+<p>哈希输出 n 位，经典碰撞复杂度约 2^(n/2)，量子碰撞（BHT 算法）约 2^(n/3)；抗原像经典是 2^n，量子用 Grover 搜索降到 2^(n/2)。所以同样一句「128 位安全」，选哪个性质做基准，决定了你需要多长的哈希：</p>
+
+<pre><code># post-quantum security bits for hash-based crypto (Grover vs birthday)
+# classical collision = n/2 ; quantum (BHT) collision = n/3
+# preimage classical = n ; quantum (Grover) = n/2
+for n in (128, 160, 192, 256, 384, 512):
+    classical_collision = n // 2
+    quantum_collision = n // 3
+    quantum_preimage = n // 2
+    ok128 = min(quantum_collision, quantum_preimage) &gt;= 128
+    print("SHA-%3d: collide c/d %3d/%3d, preimage c/q %3d/%3d, PQ128 %s" % (
+        n, classical_collision, quantum_collision, n, quantum_preimage,
+        "yes" if ok128 else "no"))
+
+print("---")
+print("SHA-256: Grover preimage 2^128, BHT collision 2^85")
+print("32-byte root = 256 bits = the whole verification key")</code></pre>
+
+<pre><code>SHA-128: collide c/d  64/ 42, preimage c/q 128/ 64, PQ128 no
+SHA-160: collide c/d  80/ 53, preimage c/q 160/ 80, PQ128 no
+SHA-192: collide c/d  96/ 64, preimage c/q 192/ 96, PQ128 no
+SHA-256: collide c/d 128/ 85, preimage c/q 256/128, PQ128 no
+SHA-384: collide c/d 192/128, preimage c/q 384/192, PQ128 yes
+SHA-512: collide c/d 256/170, preimage c/q 512/256, PQ128 yes
+---
+SHA-256: Grover preimage 2^128, BHT collision 2^85
+32-byte root = 256 bits = the whole verification key</code></pre>
+
+<p>脚本里那句 UTC 式的冷静结论值得多看两眼：SHA-256 的抗原像在 Grover 下正好 128 位，但抗碰撞只剩 85 位。zkDTVM 的 32 字节验证密钥用的是 SHA-256 级别的输出。这不等于系统不安全——真正的参数选择要结合协议对绑定性还是抗碰撞的依赖，以及查询轮数——但它提醒你，别把「128 位安全」当成一个可以跨平台直接比较的标签。看到这类声明，第一件事是问：对哪种对手、哪种性质、多少查询预算。</p>
+
+<h2>给开发者的事前核对</h2>
+
+<p>zkDTVM 目前更适合当成一条工程路线参考，而不是今天就能塞进生产的东西。/ethproofs 的公开基准强调统一硬件和可复现流程，这是好事；但 3.7 秒是区块证明的口径，跟你手上一个具体电路的端到端延迟不是一回事。要真正评估，先明确三件事：</p>
+
+<ul>
+<li>你的场景需要的是证明快，还是验证快？zkDTVM 的强项在验证端 32 字节与毫秒级，若瓶颈在证明吞吐，还得看具体电路的基准。</li>
+<li>你的信任模型依赖抗碰撞还是绑定性？这决定哈希输出长度要按 2^(n/3) 还是 2^(n/2) 来取。</li>
+<li>你要的是「量子安全」还是「合规意义上的后量子」？前者看密码学假设，后者看是否落入 NIST 标准清单，两者当前并不重合。</li>
+</ul>
+
+<p>12 月 5 日的联合声明把迁移提前到 2027 年上半年，留给工程团队的时间不足七个月。哈希路线会不会成为主力还不好说，但至少它给了一条不依赖代数结构的备选路径——在结构性捷径随时可能被找到的当口，多一条路本身就是价值。</p>
+
+<p>据量子位 2026-12-07 报道、The Decoder 2026-12-05 与 12-06 追踪、以及 Hacker News 当日讨论整理。EthProofs 基准数据引自蚂蚁数科开源公告。</p>
+""",
+},
+
+{
     "slug": "freehand-minimal-agent-harness-2026",
     "category": "tooling",
     "date": "2026-12-06",
