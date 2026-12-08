@@ -50,6 +50,261 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "linux-tcp-port-hijack-cve-2026-143532-2026",
+    "category": "security",
+    "date": "2026-12-08",
+    "updated": "2026-12-08",
+    "tags": ["CVE-2026-143532", "Linux 内核安全", "SO_REUSEPORT", "端口劫持"],
+    "title": "9 年前的 bind 快路径被挖出端口劫持：CVE-2026-143532 复现与自查 | DevTools 博客",
+    "description": "CVE-2026-143532 让普通用户抢走他人监听在 0.0.0.0 的 TCP 端口，影响 4.11 至 7.4-rc3 的所有内核，无需特殊配置。本文拆开 inet_bind_bucket 的 fastreuseport 缓存、IPV6_V6ONLY 与 SO_BINDTODEVICE 两个被漏掉的字段，给出内核版本自查脚本、修复版本矩阵和容器宿主机处置清单。素材来自 oss-security 2026-12-07 与作者技术报告。",
+    "keywords": "CVE-2026-143532, Linux TCP 端口劫持, 如何自查 Linux 内核漏洞, 如何修复 TCP 端口被劫持, SO_REUSEPORT 漏洞, fastreuseport, inet_bind_bucket, IPV6_V6ONLY 漏洞, SO_BINDTODEVICE, Linux 内核升级教程, uname 检查内核版本, 0.0.0.0 监听风险, TCP port hijack, how to detect port hijacking on Linux, how to fix CVE-2026-143532 step by step, kernel 6.1.194, kernel 7.3.8, 7.4-rc4, CVSS 7.8, oss-security 2026-12-07, Kubernetes 节点安全自查, 容器逃逸端口劫持, ss 查看监听端口, Linux bind 冲突检查漏洞, 9 年老漏洞",
+    "h1": "一条 bind 快路径，9 年后把 0.0.0.0 端口送给了任何本地用户",
+    "summary": "Linux 4.11 引入的 SO_REUSEPORT 冲突检查缓存只比地址，不比 IPV6_V6ONLY 与 SO_BINDTODEVICE。两步 bind 就能抢走别人的端口，而被抢的服务毫不知情。",
+    "related": [("AI 密码学联合声明之后的迁移清单", "blog/ai-crypto-joint-statement-migration-2026/"), ("浏览器供应链脚本劫持审计", "blog/optimizely-third-party-script-hijack-2026/"), ("缓存投毒怎么打进推理服务", "blog/llm-cache-poisoning-2026/")],
+    "body": """<p>2026 年 12 月 7 日，oss-security 邮件列表收到一封不长的举报：CVE-2026-143532，一个从 Linux 4.11（2017-04-30）一直活到 7.4-rc3 的 TCP 端口劫持漏洞。普通用户无需任何特权、目标机器无需任何特殊配置，就能把另一个进程监听在 0.0.0.0 的端口抢过来。被抢的服务不会重启、不会报错，连一条日志都不会多；客户端照常连接，只是连到了攻击者那边。当天这条消息在 Hacker News 拿到 649 分。</p>
+
+<p>这不是又一条「改个配置就行」的新闻。上游的措辞很直接：没有无副作用的通用缓解措施，升级内核是推荐做法。</p>
+
+<h2>故障点：inet_bind_bucket 的 fastreuseport 缓存</h2>
+
+<p>Linux 在 bind 一个 TCP 端口时，要遍历该端口上已有的 socket，判断新 socket 是否冲突。服务开几千个 SO_REUSEPORT 监听 socket 时，这次遍历会非常慢。2017 年的提交 637bc8bbe6c0 加了个快路径：把已经通过检查的一个 socket 的地址记进端口桶的 <code>inet_bind_bucket.fast_*</code> 字段；后来的 SO_REUSEPORT socket 只要「看起来像」它，就跳过整轮扫描。</p>
+
+<p>问题出在「看起来像」的判据上。修复前的 <code>sk_reuseport_match()</code> 只比较地址，不比较 <code>SO_BINDTODEVICE</code> 和 <code>IPV6_V6ONLY</code>。作者 Juan Agustin Niccolini 在 12 月 7 日的技术报告里指出：缓存根本没记录绑定的网卡；它记录了 IPv6-only 标志，却在匹配时不比较。于是「缓存里的 IPv6-only [::] socket」可以给「双栈 [::] socket」背书，而双栈 socket 又覆盖了 0.0.0.0。</p>
+
+<p>这个优化不是可有可无的。作者在报告里给了 own 基准：绑定 16384 个完全相同的 SO_REUSEPORT 监听 socket，修复前 9.80 ms，修复后 9.86 ms；如果每次都跑完整冲突检查，是 5874 ms。修复没有拿回这 600 倍差距，只是把漏掉的两个维度补进缓存：<code>fast_sk_reuse</code> 与 <code>fast_bound_dev_if</code>，并要求 family、IPv6-only 模式、绑定网卡、SO_REUSEADDR 都一致才走快路径。</p>
+
+<h2>两步 bind 就够了</h2>
+
+<p>攻击路径短得有点过分。第一步，绑定一个 IPv6-only 的 SO_REUSEPORT socket 到 <code>[::]:P</code>。它和监听 0.0.0.0 的受害者不共享地址，检查通过，内核把它记成该端口的缓存 socket。第二步，绑定一个双栈 SO_REUSEPORT socket 到同一个 <code>[::]:P</code>。它明明和受害者冲突，但因为「像」缓存里那个，检查被整个跳过。</p>
+
+<p>再加一层就变成整端口接管：按网卡绑 <code>SO_BINDTODEVICE</code>、按 CPU 设 <code>SO_INCOMING_CPU</code>，让攻击 socket 对新连接的匹配度高于受害者。连接调度会优先挑攻击者的 socket，受害者进程还在跑，却再也收不到新连接。这条链对沙箱里的应用同样成立，因为它只需要普通的 socket 权限。</p>
+
+<h2>版本账本与自查脚本</h2>
+
+<p>按内核 CNA 的记录：引入版本 4.11，主线修复在 7.4-rc4（2026-11-22，提交 f675070191f2）；稳定分支修复版是 6.1.194、6.6.164、6.12.121、6.18.67 和 7.3.8，均在 2026-12-06 发布。CVSS 3.1 评分 7.8（AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H）。作者的时间线是 11-06 发现、11-11 公开补丁、11-16 进 net.git、12-07 拿到 CVE。</p>
+
+<p>下面这个脚本只读，不建 socket、不改配置。第一行是我在自己的一台 Ubuntu 26.04 服务器上 <code>uname -r</code> 读到的 7.0.0-1006-aws；把它作为参数传进去就能复现判定，不带参数则直接读本机内核版本。</p>
+
+<pre><code>$ python3 port_hijack_audit.py 7.0.0-1006-aws
+#!/usr/bin/env python3
+# Triage helper for CVE-2026-143532, stdlib only.
+# python3 port_hijack_audit.py                 uses uname -r
+# python3 port_hijack_audit.py 7.0.0-1006-aws  replays a captured kernel
+# Read-only: no socket is created and no configuration is changed.
+import re
+import subprocess
+import sys
+
+FIXED = {
+    (6, 1): (6, 1, 194),
+    (6, 6): (6, 6, 164),
+    (6, 12): (6, 12, 121),
+    (6, 18): (6, 18, 67),
+    (7, 3): (7, 3, 8),
+    (7, 4): (7, 4, 0, 4),
+}
+
+
+def parse(text):
+    nums = [int(x) for x in re.findall("[0-9]+", text)[:4]]
+    return tuple(nums + [0] * (4 - len(nums)))
+
+
+def gate(v):
+    branch = (v[0], v[1])
+    if v &lt; (4, 11, 0, 0):
+        return "PRE-4.11"
+    if branch in FIXED and v &gt;= FIXED[branch]:
+        return "PATCHED"
+    return "IN RANGE"
+
+
+def main():
+    args = sys.argv[1:]
+    if args:
+        kernel = args[0]
+    else:
+        kernel = subprocess.check_output(["uname", "-r"], text=True).strip()
+    v = parse(kernel)
+    print("kernel          :", kernel)
+    print("parsed          :", v)
+    print("upstream gate   :", gate(v))
+    print("introduced      : 4.11 (2017-04-30), commit 637bc8bbe6c0")
+    print("fixed upstream  : 7.4-rc4 (2026-11-22), commit f675070191f2")
+    print("stable backports: 6.1.194 6.6.164 6.12.121 6.18.67 7.3.8")
+    print("distribution note: a vendor may backport without a version bump")
+    print("")
+    print("branch    first fixed     released")
+    dates = {(6, 1): "2026-12-06", (6, 6): "2026-12-06",
+             (6, 12): "2026-12-06", (6, 18): "2026-12-06",
+             (7, 3): "2026-12-06", (7, 4): "2026-11-22"}
+    for k, val in FIXED.items():
+        print("%-9s %-15s %s" % (".".join(str(x) for x in k),
+                                 ".".join(str(x) for x in val),
+                                 dates[k]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+</code></pre>
+
+<pre><code>kernel          : 7.0.0-1006-aws
+parsed          : (7, 0, 0, 1006)
+upstream gate   : IN RANGE
+introduced      : 4.11 (2017-04-30), commit 637bc8bbe6c0
+fixed upstream  : 7.4-rc4 (2026-11-22), commit f675070191f2
+stable backports: 6.1.194 6.6.164 6.12.121 6.18.67 7.3.8
+distribution note: a vendor may backport without a version bump
+
+branch    first fixed     released
+6.1       6.1.194         2026-12-06
+6.6       6.6.164         2026-12-06
+6.12      6.12.121        2026-12-06
+6.18      6.18.67         2026-12-06
+7.3       7.3.8           2026-12-06
+7.4       7.4.0.4         2026-11-22
+</code></pre>
+
+<p>这张表里的 7.4.0.4 代表 7.4-rc4，不是发行版号。还要注意：发行版内核可能在版本号不变的情况下回移补丁，脚本只做上游版本闸门。判定为 IN RANGE 之后，再去查发行版 changelog 里有没有 CVE-2026-143532，或者直接用自己的一只 socket 做形状探针。生产机上不要跑完整 PoC：作者那份脚本会真的接管端口并读取客户端数据，用一个临时高位端口、不 listen、不 accept 的最小版本就足够判断快路径是否可达。</p>
+
+<h2>宿主机侧要做的三件事</h2>
+
+<p>第一，把内核升级排进变更窗口，重点看那些长期不重启的 Kubernetes 节点和跑着多租户代码的构建机；容器隔离挡不住宿主机上的另一个用户抢端口。第二，清点 <code>0.0.0.0</code> 监听面，用 <code>ss -H -ltn</code> 拉一遍，确认哪些服务没有同时监听 IPv6——攻击形状要求「IPv4 全地址、非 IPv6」。第三，别把 <code>net.ipv4.ip_unprivileged_port_start</code> 当成修复：它只挡低位特权端口，1024 以上的服务照样在射程内。</p>
+
+<p>漏洞在内核里躺了九年多，起因只是一个把 5874 ms 压到 9.80 ms 的优化。值得记取的不是「优化有罪」，而是：任何跳过完整检查的快路径，都必须把决定冲突的所有字段一起缓存。漏掉一个布尔值，代价可以是一个端口上的全部流量。</p>
+
+<p>素材来源：oss-security 邮件《CVE-2026-143532: Linux TCP port hijack by unprivileged users》（2026-12-07，作者 Juan Agustin Niccolini）；作者技术报告 agus.red/writeups/tcp-port-hijack/（2026-12-07）；kernel CNA 公告与修复提交 f675070191f2；Hacker News 首页讨论（2026-12-08）。</p>"""
+},
+{
+    "slug": "mflashkv-ssd-kv-cache-2026",
+    "category": "tooling",
+    "date": "2026-12-08",
+    "updated": "2026-12-08",
+    "tags": ["MFlashKV", "MiniMax M4", "KV Cache", "SSD 推理加速"],
+    "title": "KV Cache 成本降 99.4% 是怎么算出来的：拆开 MFlashKV 的 4 KiB 页面与两层预取 | DevTools 博客",
+    "description": "MiniMax 于 2026-12-06 开源 MFlashKV，把完整 KV 历史放到共享 SSD 池，在 768 并发下仍保持 14.2ms TPOT。本文用公开参数复算 99.4% 的介质成本差：8-bit 共享 KV 为 256 B/token/层，1M 上下文 68 层约 16.21 GiB；再拆开 4 KiB 页面对齐、HBM 索引、两层预取与 1.7% 等待占比，并给出可运行的成本与带宽预算脚本。素材来自 MFlashKV 论文、GitHub 仓库与量子位 2026-12-08 报道。",
+    "keywords": "MFlashKV, MiniMax M4, KV Cache 成本, KV cache offload SSD, 如何降低 KV Cache 显存, MSA2 稀疏注意力, 4KiB KV block, 99.4% 成本下降怎么算, 14.2ms TPOT, 768 并发会话, 47.6K tok/s, 如何部署 SSD KV cache, MFlashKV 教程, GPU 直接读 NVMe, RoCEv2 KV cache, 昇腾 950DT UDMA, 8-bit KV cache, 1M 上下文 KV 显存计算, how to reduce LLM KV cache cost step by step, SSD vs HBM cost per GB, KV cache budget calculator python, 长上下文显存自查, agent serving 成本优化, MFlashKV GitHub 教程",
+    "h1": "把 KV 扔到 SSD 还能保住 14.2ms：MFlashKV 的钱到底省在哪",
+    "summary": "16.21 GiB KV 放在 HBM 里值 3566 美元，放在 SSD 里值 20 美元。差价是真的，但能拿到这笔钱的前提是模型自己学会提前两层报出要读哪块。",
+    "related": [("长上下文 KV 缓存压缩", "blog/kv-cache-compression-long-context-2026/"), ("本地 MoE 服务与显存账本", "blog/local-moe-serving-freetoken-colibri-2026/"), ("Kimi K3.1 Pro 的 1M 上下文账本", "blog/kimi-k3-pro-1m-context-2026/")],
+    "body": """<p>MiniMax 在 2026 年 12 月 6 日开源了 MFlashKV，量子位在 12 月 8 日早上把标题写成「KV Cache 成本狂降 99.4%」。先别激动：这个 99.4% 是同容量下 SSD 与 HBM 的介质单价差，不是整台推理服务器的账单。但它也不是营销数字——用公开参数能逐位算出来。</p>
+
+<h2>先把 99.4% 算一遍</h2>
+
+<p>MiniMax M4 论文（arXiv:2612.11484，2026-12-07 提交）写得清楚：MSA2 主干用 MQA，128 个 query head 共享 1 个 KV head，每层每 token 只缓存一个 256 维向量；配合 8-bit KV，一个 16-token 块正好是 4096 字节，对齐一页 SSD。论文另给了生产测试配置：68 层、3T 参数级。MFlashKV 论文里的索引压缩把每 token 每层的索引开销压到 18 字节。</p>
+
+<p>把这几项乘起来：256 B/token/层 × 100 万 token × 68 层 = 16.21 GiB。按 MFlashKV 论文图 1 的单价，HBM 220 美元/GB、SSD 1.25 美元/GB，介质成本分别是 3566.74 美元和 20.27 美元，差 176 倍，也就是省 99.43%。</p>
+
+<pre><code>$ python3 kv_budget.py
+#!/usr/bin/env python3
+# KV budget math for MiniMax-M4 + MFlashKV, stdlib only.
+# Inputs are public: 8-bit shared KV, d_h=256, 16-token block,
+# 68 layers, 1M context, index 18 B/token/layer, HBM 220 USD/GB, SSD 1.25 USD/GB.
+LAYERS = 68
+TOKENS = 1_000_000
+DH = 256
+BLOCK_TOKENS = 16
+HBM_USD = 220.0
+SSD_USD = 1.25
+INDEX_B = 18
+
+kv_token_layer = DH
+kv_total = kv_token_layer * TOKENS * LAYERS
+gib = kv_total / (1024 ** 3)
+blocks = TOKENS // BLOCK_TOKENS
+index_gib = INDEX_B * TOKENS * LAYERS / (1024 ** 3)
+hbm_cost = gib * HBM_USD
+ssd_cost = gib * SSD_USD
+saving = 1 - ssd_cost / hbm_cost
+
+print("8-bit shared KV       : %d B/token/layer" % kv_token_layer)
+print("block                 : %d tokens x %d B = %d B" % (
+    BLOCK_TOKENS, kv_token_layer, BLOCK_TOKENS * kv_token_layer))
+print("1M ctx x %d layers    : %.2f GiB KV" % (LAYERS, gib))
+print("blocks per layer      : %d" % blocks)
+print("compressed index      : %.2f GiB" % index_gib)
+print("HBM media at $%.2f/GB   : $%.2f" % (HBM_USD, hbm_cost))
+print("SSD media at $%.2f/GB   : $%.2f" % (SSD_USD, ssd_cost))
+print("media saving          : %.2f%%" % (saving * 100))
+print("ratio                 : %.1fx" % (hbm_cost / ssd_cost))
+</code></pre>
+
+<pre><code>8-bit shared KV       : 256 B/token/layer
+block                 : 16 tokens x 256 B = 4096 B
+1M ctx x 68 layers    : 16.21 GiB KV
+blocks per layer      : 62500
+compressed index      : 1.14 GiB
+HBM media at $220.00/GB   : $3566.74
+SSD media at $1.25/GB   : $20.27
+media saving          : 99.43%
+ratio                 : 176.0x
+</code></pre>
+
+<p>脚本里的 GiB 数量配 GB 单价，严格说差 7.4%，不影响量级判断。真正值得看的是第二行和第四行：4096 字节刚好一页，62500 个块刚好可以用 16 位块 ID 表示。这两件事是后面所有优化的地面。</p>
+
+<h2>为什么 SSD 敢当 KV 的主场</h2>
+
+<p>稀疏注意力每一步只从漫长历史里捞一小撮块。MSA2 把选择粒度从 MSA 的 128-token 大块改到 16-token 小块，top-k 从 16 改到 128，总预算仍是 2048 token，但选择精细了 8 倍。索引器用 Softmax Pool 把每 4 个相邻 index key 合成一个：16-token 块的索引从 4096 字节压到 288 字节，整体 14.2 倍压缩。压缩后的活跃会话索引留在 HBM——1M 上下文 × 68 层也只有 1.14 GiB，选择过程永远不去 SSD 上翻索引。</p>
+
+<p>关键的一招叫两层预取：MSA2 在第 n-2 层就算出第 n 层要读的块，中间隔着两个 MoE 块和一个 attention 块，大约 600 至 1140 微秒的窗口（量子位 2026-12-08 报道口径）。加速器在这段窗口里把块从 SSD 异步拉回来，attention 真正消费时数据已经到位。这里的索引器是重训过的，它给出的是最终选择，不是猜测；因此不需要 Janus 那种「猜错再补读」的纠正路径。</p>
+
+<p>要判断这个窗口够不够，拿论文里「每步 294 到 311 个不同块」的实测上界算带宽：</p>
+
+<pre><code>$ python3 fetch_window.py
+#!/usr/bin/env python3
+# Can the 2-layer lookahead window hide the SSD reads? Stdlib only.
+BLOCK = 4096
+DISTINCT = (294, 311)
+WINDOWS_US = (600, 1140)
+SELECTED = 128
+BLOCK_TOKENS = 16
+BUDGET_TOKENS = 2048
+
+print("selected per layer    : %d blocks x %d tokens = %d tokens" % (
+    SELECTED, BLOCK_TOKENS, BUDGET_TOKENS))
+for n in DISTINCT:
+    payload = n * BLOCK
+    print("working set           : %d blocks = %.2f MiB" % (n, payload / 1048576))
+    for us in WINDOWS_US:
+        need = payload / (us / 1_000_000) / 1e9
+        print("  window %4d us      : needs %.2f GB/s" % (us, need))
+print("100 GbE RoCEv2 limit  : %.2f GB/s" % (100e9 / 8 / 1e9))
+print("8x NVMe at 6 GB/s     : %.2f GB/s" % (8 * 6.0))
+</code></pre>
+
+<pre><code>selected per layer    : 128 blocks x 16 tokens = 2048 tokens
+working set           : 294 blocks = 1.15 MiB
+  window  600 us      : needs 2.01 GB/s
+  window 1140 us      : needs 1.06 GB/s
+working set           : 311 blocks = 1.21 MiB
+  window  600 us      : needs 2.12 GB/s
+  window 1140 us      : needs 1.12 GB/s
+100 GbE RoCEv2 limit  : 12.50 GB/s
+8x NVMe at 6 GB/s     : 48.00 GB/s
+</code></pre>
+
+<p>需要 1 到 2 GB/s，一条 100 GbE 的理论上限是 12.5 GB/s。账面上够，前提是读写路径别再绕回 CPU：MFlashKV 的 CUDA 后端让 GPU warp 通过 DOCA GPUNetIO 直接驱动 RoCEv2 RC 队列，昇腾 950DT 后端用 AIV 驱动 UDMA 队列，SSD 侧的 <code>mflashkv_target.ko</code> 独占 NVMe 控制器并导出队列、数据槽和 doorbell。</p>
+
+<h2>数字里最值钱的是等待占比</h2>
+
+<p>MFlashKV 论文给了一组很干净的对照。768 会话时 KV 还装得进 HBM：MFlashKV 输出吞吐 38.5K tok/s，全 HBM 是 38.8K tok/s，保留 99.3%；读等待只占解码时间 1.7%，Janus 在同一批 SSD 上是 23.4%。换成 Janus 的预测失败后再补读，数据就落在关键路径上了。</p>
+
+<p>并发推到 1152，KV 超出 HBM 又填满主机 DRAM，差异才真正拉开。全 HBM 方案因为历史被逐出后要重算，吞吐掉到 2.1K tok/s；HiCache 在 600 秒窗口里从 DRAM 搬了 29.9 TB（每 rank 约 3.1 GB/s），吞吐 38.6K tok/s，但 TPOT 中位数涨到 23.3 ms；MFlashKV 的 batch 涨 1.50 倍到每 rank 50.7 个请求，TPOT 中位数只涨 20.3% 到 17.1 ms，吞吐涨 23.6% 到 47.6K tok/s。整体对 Janus 是 1.5 至 1.8 倍吞吐、每输出 token 延迟低 48% 至 52%。</p>
+
+<p>共享 SSD 池还顺手拆掉了调度器的一个老包袱。本地 DRAM 缓存时，同一个会话的下一轮如果路由到别的节点，前缀就要重算两份，调度器只好把请求钉在有缓存的节点上；换成远端共享池，任何 decode 节点都能拉任意会话的历史，负载才能真的散开。</p>
+
+<h2>上手前先看这几条红线</h2>
+
+<p>仓库是 MIT 许可，最新提交 12 月 6 日。CUDA 侧要求 Hopper 或更新 GPU、DOCA 3.4 支持的 RoCEv2 网卡、GPUDirect RDMA；昇腾侧要求 AArch64、Ascend 950 AIV、CANN 9.2.0 与匹配的 ACLSHMEM 源码；SSD target 要跟运行内核匹配的内核构建树。先跑 <code>make</code> 看可用目标，再决定是 <code>make -j cuda DEPTH=256</code> 还是 <code>make -j ascend</code>。</p>
+
+<p>最危险的不是编译，是写示例。README 用整段高亮说：写操作绕过文件系统，从 namespace 1 的 0 号块开始数 4 KiB 块；块里可能是文件内容，也可能是分区表或文件系统元数据，写错整块盘就挂不上，重新绑定驱动也救不回来。只能在 dedicated offline SSD 上试。加载 target 前还要卸载文件系统、关掉该控制器上的 swap、确认 <code>getconf PAGESIZE</code> 是 4096，并核对 <code>SSD_BDF</code> 与 <code>SSD_SERIAL</code>。</p>
+
+<p>所以正确的读法是：MFlashKV 证明的是「模型和存储协同设计可以把冷 KV 挪出 HBM 而不付延迟税」，不是「以后不需要 HBM」。权重、活跃计算数据、热点缓存仍在高速存储里。省下来的 99.4% 是介质账单；要拿到它，你得先有一个愿意接受提前两层索引器重训的模型。</p>
+
+<p>素材来源：MiniMax-AI/MFlashKV 仓库 README 与论文 PDF（2026-12-06 最后提交）；《MiniMax-M4: Scaling Model Intelligence Under Compute Constraints》，arXiv:2612.11484（2026-12-07）；《MFlashKV: LLM Model and Storage Infrastructure Co-Design for High-Performance Sparse Attention Serving》；量子位《KV Cache 成本狂降 99.4%！MiniMax 源神启动》（2026-12-08 08:50）；新智元与 GitHub Trending 当日榜单作为热点旁证。</p>"""
+},
+{
     "slug": "dr-tulu2-simulated-search-2026",
     "category": "ai",
     "date": "2026-12-07",

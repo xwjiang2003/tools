@@ -6,6 +6,261 @@
 """
 
 ARTICLES_EN = {
+"linux-tcp-port-hijack-cve-2026-143532-2026": {
+    "slug": "linux-tcp-port-hijack-cve-2026-143532-2026",
+    "category": "security",
+    "date": "2026-12-08",
+    "updated": "2026-12-08",
+    "tags": ["CVE-2026-143532", "Linux kernel security", "SO_REUSEPORT", "port hijack"],
+    "title": "Nine Years Later, a bind Shortcut Hands Your TCP Port to Any Local User: CVE-2026-143532 | DevTools Blog",
+    "description": "CVE-2026-143532 lets an unprivileged user steal a TCP port from another process listening on 0.0.0.0. Every kernel from 4.11 to 7.4-rc3 is affected, with no special configuration needed. This post opens up the inet_bind_bucket fastreuseport cache, the two missing fields (IPV6_V6ONLY and SO_BINDTODEVICE), ships a read-only kernel version audit script, and lists the stable fixes. Sources: oss-security, 2026-12-07.",
+    "keywords": "CVE-2026-143532, Linux TCP port hijack, how to check if kernel is affected, how to fix TCP port hijacking, SO_REUSEPORT vulnerability, fastreuseport, inet_bind_bucket, IPV6_V6ONLY, SO_BINDTODEVICE, Linux kernel upgrade tutorial, uname kernel version check, 0.0.0.0 listener risk, TCP port hijack vulnerability, how to detect port hijacking on Linux, how to fix CVE-2026-143532 step by step, kernel 6.1.194, kernel 7.3.8, 7.4-rc4, CVSS 7.8, oss-security December 2026, Kubernetes node security audit, container port hijack, ss list listening ports, Linux bind conflict check bug, nine year old kernel bug",
+    "h1": "One bind shortcut, nine years later, gives any local user your 0.0.0.0 port",
+    "summary": "A 2017 SO_REUSEPORT conflict-check cache compares addresses only. It ignores IPV6_V6ONLY and SO_BINDTODEVICE, so two binds are enough to take over someone else's port without the victim ever noticing.",
+    "related": [("Migration checklist after the AI crypto joint statement", "blog/ai-crypto-joint-statement-migration-2026/"), ("Auditing third-party script hijacks", "blog/optimizely-third-party-script-hijack-2026/"), ("How cache poisoning reaches inference servers", "blog/llm-cache-poisoning-2026/")],
+    "body": """<p>On 2026-12-07 the oss-security mailing list received a short report: CVE-2026-143532, a TCP port hijack present in Linux from 4.11 (2017-04-30) through 7.4-rc3. An unprivileged user can take a port away from a process listening on 0.0.0.0 and receive all new connections. The victim does not restart, does not report an error, and writes no extra log line. Clients connect as usual, just to the attacker. The post reached 649 points on the Hacker News front page the same day.</p>
+
+<p>This is not a configuration mistake you can patch with a sysctl. Upstream is blunt: there is no general mitigation without side effects, and updating the kernel is the recommended fix.</p>
+
+<h2>The fault is in the inet_bind_bucket fastreuseport cache</h2>
+
+<p>When Linux binds a TCP port it walks every socket already using that port to detect conflicts. For a service with thousands of SO_REUSEPORT listeners that walk is expensive. Commit 637bc8bbe6c0 in 2017 added a shortcut: remember one socket that already passed the check in the port bucket's <code>inet_bind_bucket.fast_*</code> fields, and let later SO_REUSEPORT sockets that resemble it skip the scan.</p>
+
+<p>The resemblance test was the problem. Before the fix, <code>sk_reuseport_match()</code> compared addresses only. It never compared <code>SO_BINDTODEVICE</code>, and it recorded <code>IPV6_V6ONLY</code> but did not compare it. Juan Agustin Niccolini explained in his 2026-12-07 writeup that the cache does not record the bound interface at all, so a cached IPv6-only [::] socket can vouch for a dual-stack [::] socket, which also covers 0.0.0.0.</p>
+
+<p>The optimization matters. The writeup reports binding 16384 identical SO_REUSEPORT listeners: 9.80 ms before the fix, 9.86 ms after, versus 5874 ms with a full conflict check every time. The fix keeps the speedup by adding <code>fast_sk_reuse</code> and <code>fast_bound_dev_if</code> to the cache and requiring family, IPv6-only mode, bound interface and SO_REUSEADDR to match before skipping the scan.</p>
+
+<h2>Two binds are enough</h2>
+
+<p>First bind an IPv6-only SO_REUSEPORT socket to <code>[::]:P</code>. It shares no address with a victim on 0.0.0.0, passes the check, and is remembered as the cached socket for that port. Then bind a dual-stack SO_REUSEPORT socket to the same <code>[::]:P</code>. It really does conflict with the victim, but because it resembles the cached socket the check is skipped entirely.</p>
+
+<p>Add <code>SO_BINDTODEVICE</code> per interface and <code>SO_INCOMING_CPU</code> per CPU and the attacker wins connection steering too. The victim process keeps running and simply stops receiving new connections. The chain needs no privileges beyond ordinary socket access, so it also works from a sandboxed app.</p>
+
+<h2>Version ledger and a read-only audit</h2>
+
+<p>Per the kernel CNA: introduced in 4.11, fixed upstream in 7.4-rc4 on 2026-11-22 (commit f675070191f2). Stable fixes are 6.1.194, 6.6.164, 6.12.121, 6.18.67 and 7.3.8, all released 2026-12-06. CVSS 3.1 is 7.8 (AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H). The researcher timeline runs 11-06 discovery, 11-11 public patch, 11-16 net.git, 12-07 CVE assigned.</p>
+
+<p>The script below is read-only: it creates no socket and changes nothing. The kernel argument is the output of <code>uname -r</code> from one of my Ubuntu 26.04 servers, 7.0.0-1006-aws. Pass it in to replay the verdict, or run without arguments to read the local kernel.</p>
+
+<pre><code>$ python3 port_hijack_audit.py 7.0.0-1006-aws
+#!/usr/bin/env python3
+# Triage helper for CVE-2026-143532, stdlib only.
+# python3 port_hijack_audit.py                 uses uname -r
+# python3 port_hijack_audit.py 7.0.0-1006-aws  replays a captured kernel
+# Read-only: no socket is created and no configuration is changed.
+import re
+import subprocess
+import sys
+
+FIXED = {
+    (6, 1): (6, 1, 194),
+    (6, 6): (6, 6, 164),
+    (6, 12): (6, 12, 121),
+    (6, 18): (6, 18, 67),
+    (7, 3): (7, 3, 8),
+    (7, 4): (7, 4, 0, 4),
+}
+
+
+def parse(text):
+    nums = [int(x) for x in re.findall("[0-9]+", text)[:4]]
+    return tuple(nums + [0] * (4 - len(nums)))
+
+
+def gate(v):
+    branch = (v[0], v[1])
+    if v &lt; (4, 11, 0, 0):
+        return "PRE-4.11"
+    if branch in FIXED and v &gt;= FIXED[branch]:
+        return "PATCHED"
+    return "IN RANGE"
+
+
+def main():
+    args = sys.argv[1:]
+    if args:
+        kernel = args[0]
+    else:
+        kernel = subprocess.check_output(["uname", "-r"], text=True).strip()
+    v = parse(kernel)
+    print("kernel          :", kernel)
+    print("parsed          :", v)
+    print("upstream gate   :", gate(v))
+    print("introduced      : 4.11 (2017-04-30), commit 637bc8bbe6c0")
+    print("fixed upstream  : 7.4-rc4 (2026-11-22), commit f675070191f2")
+    print("stable backports: 6.1.194 6.6.164 6.12.121 6.18.67 7.3.8")
+    print("distribution note: a vendor may backport without a version bump")
+    print("")
+    print("branch    first fixed     released")
+    dates = {(6, 1): "2026-12-06", (6, 6): "2026-12-06",
+             (6, 12): "2026-12-06", (6, 18): "2026-12-06",
+             (7, 3): "2026-12-06", (7, 4): "2026-11-22"}
+    for k, val in FIXED.items():
+        print("%-9s %-15s %s" % (".".join(str(x) for x in k),
+                                 ".".join(str(x) for x in val),
+                                 dates[k]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+</code></pre>
+
+<pre><code>kernel          : 7.0.0-1006-aws
+parsed          : (7, 0, 0, 1006)
+upstream gate   : IN RANGE
+introduced      : 4.11 (2017-04-30), commit 637bc8bbe6c0
+fixed upstream  : 7.4-rc4 (2026-11-22), commit f675070191f2
+stable backports: 6.1.194 6.6.164 6.12.121 6.18.67 7.3.8
+distribution note: a vendor may backport without a version bump
+
+branch    first fixed     released
+6.1       6.1.194         2026-12-06
+6.6       6.6.164         2026-12-06
+6.12      6.12.121        2026-12-06
+6.18      6.18.67         2026-12-06
+7.3       7.3.8           2026-12-06
+7.4       7.4.0.4         2026-11-22
+</code></pre>
+
+<p>The 7.4.0.4 entry stands for 7.4-rc4; it is not a distribution release number. Distribution kernels can also backport the fix without changing the version, so this script is an upstream gate only. After an IN RANGE verdict, check the vendor changelog for CVE-2026-143532 or use a bounded shape probe of your own. Do not run the full PoC in production: the published script really takes over the port and reads client data. An ephemeral high port, no listen(), no accept() is enough to test whether the shortcut is reachable.</p>
+
+<h2>Three things to do on the host</h2>
+
+<p>First, schedule the kernel upgrade, paying attention to long-lived Kubernetes nodes and build machines that run multi-tenant code. Container isolation does not stop another user on the host from taking the port. Second, inventory 0.0.0.0 listeners with <code>ss -H -ltn</code> and note which services are not also bound on IPv6; the attack shape needs IPv4 wildcard without IPv6. Third, do not treat <code>net.ipv4.ip_unprivileged_port_start</code> as a fix: it only protects privileged low ports, and everything above 1024 is still in range.</p>
+
+<p>The bug sat in the kernel for over nine years because a shortcut cut 5874 ms down to 9.80 ms. The lesson is not that optimization is dangerous. It is that any fast path skipping a full check has to cache every field that determines the outcome. Missing one boolean can cost you everything arriving on a port.</p>
+
+<p>Sources: oss-security post CVE-2026-143532 by Juan Agustin Niccolini (2026-12-07); the author's technical writeup at agus.red/writeups/tcp-port-hijack/ (2026-12-07); kernel CNA notice and fix commit f675070191f2; Hacker News front page discussion (2026-12-08).</p>"""
+},
+"mflashkv-ssd-kv-cache-2026": {
+    "slug": "mflashkv-ssd-kv-cache-2026",
+    "category": "tooling",
+    "date": "2026-12-08",
+    "updated": "2026-12-08",
+    "tags": ["MFlashKV", "MiniMax M4", "KV cache", "SSD inference"],
+    "title": "Where the 99.4 Percent KV Cache Saving Comes From: Inside MFlashKV 4 KiB Pages | DevTools Blog",
+    "description": "MiniMax open-sourced MFlashKV on 2026-12-06: full KV histories live in a shared SSD pool while 768 concurrent sessions keep a 14.2 ms median TPOT. This post reproduces the 99.4 percent media-cost gap from public parameters (8-bit shared KV at 256 B per token per layer, 68 layers, 1M context), then explains 4 KiB page alignment, HBM-resident indexes, two-layer lookahead and the 1.7 percent read-stall figure. Includes runnable budget scripts.",
+    "keywords": "MFlashKV, MiniMax M4, KV cache cost, how to reduce KV cache memory, KV cache offload to SSD, MSA2 sparse attention, 4KiB KV block, how 99.4 percent saving is calculated, 14.2ms TPOT, 768 concurrent sessions, 47.6K tok/s, how to deploy SSD KV cache, MFlashKV tutorial, GPU direct NVMe access, RoCEv2 KV cache, Ascend 950DT UDMA, 8-bit KV cache, 1M context KV memory calculation, how to reduce LLM KV cache cost step by step, SSD vs HBM cost per GB, KV cache budget calculator python, long context memory audit, agent serving cost optimization, MFlashKV GitHub guide",
+    "h1": "Putting KV on SSD while keeping 14.2 ms: where MFlashKV actually saves money",
+    "summary": "16.21 GiB of KV costs 3566 dollars in HBM and about 20 dollars in SSD media. The gap is real, but collecting it requires a model trained to announce two layers early which block it will read.",
+    "related": [("Long-context KV cache compression", "blog/kv-cache-compression-long-context-2026/"), ("Local MoE serving and memory ledgers", "blog/local-moe-serving-freetoken-colibri-2026/"), ("The Kimi K3.1 Pro 1M context ledger", "blog/kimi-k3-pro-1m-context-2026/")],
+    "body": """<p>MiniMax open-sourced MFlashKV on 2026-12-06, and QbitAI put it on the front page on the morning of 2026-12-08 under a headline claiming a 99.4 percent KV cache cost cut. Hold on: that number is the media price difference between SSD and HBM at equal capacity, not the bill for an entire inference cluster. It is also not invented. Public parameters reproduce it exactly.</p>
+
+<h2>Do the 99.4 percent math first</h2>
+
+<p>The MiniMax-M4 paper (arXiv:2612.11484, submitted 2026-12-07) states that MSA2 uses MQA: 128 query heads share one KV head, and each layer caches a single 256-dimensional vector per token. With 8-bit KV, a 16-token block is exactly 4096 bytes, one SSD page. The production testbed is 68 layers at the 3T-parameter class. The MFlashKV paper compresses the indexer to 18 bytes per token per layer.</p>
+
+<p>Multiply those: 256 B per token per layer times one million tokens times 68 layers is 16.21 GiB. At the prices in MFlashKV figure 1, 220 dollars per GB of HBM and 1.25 dollars per GB of SSD, the media cost is 3566.74 dollars versus 20.27 dollars: a 176-fold gap, or 99.43 percent saved.</p>
+
+<pre><code>$ python3 kv_budget.py
+#!/usr/bin/env python3
+# KV budget math for MiniMax-M4 + MFlashKV, stdlib only.
+# Inputs are public: 8-bit shared KV, d_h=256, 16-token block,
+# 68 layers, 1M context, index 18 B/token/layer, HBM 220 USD/GB, SSD 1.25 USD/GB.
+LAYERS = 68
+TOKENS = 1_000_000
+DH = 256
+BLOCK_TOKENS = 16
+HBM_USD = 220.0
+SSD_USD = 1.25
+INDEX_B = 18
+
+kv_token_layer = DH
+kv_total = kv_token_layer * TOKENS * LAYERS
+gib = kv_total / (1024 ** 3)
+blocks = TOKENS // BLOCK_TOKENS
+index_gib = INDEX_B * TOKENS * LAYERS / (1024 ** 3)
+hbm_cost = gib * HBM_USD
+ssd_cost = gib * SSD_USD
+saving = 1 - ssd_cost / hbm_cost
+
+print("8-bit shared KV       : %d B/token/layer" % kv_token_layer)
+print("block                 : %d tokens x %d B = %d B" % (
+    BLOCK_TOKENS, kv_token_layer, BLOCK_TOKENS * kv_token_layer))
+print("1M ctx x %d layers    : %.2f GiB KV" % (LAYERS, gib))
+print("blocks per layer      : %d" % blocks)
+print("compressed index      : %.2f GiB" % index_gib)
+print("HBM media at $%.2f/GB   : $%.2f" % (HBM_USD, hbm_cost))
+print("SSD media at $%.2f/GB   : $%.2f" % (SSD_USD, ssd_cost))
+print("media saving          : %.2f%%" % (saving * 100))
+print("ratio                 : %.1fx" % (hbm_cost / ssd_cost))
+</code></pre>
+
+<pre><code>8-bit shared KV       : 256 B/token/layer
+block                 : 16 tokens x 256 B = 4096 B
+1M ctx x 68 layers    : 16.21 GiB KV
+blocks per layer      : 62500
+compressed index      : 1.14 GiB
+HBM media at $220.00/GB   : $3566.74
+SSD media at $1.25/GB   : $20.27
+media saving          : 99.43%
+ratio                 : 176.0x
+</code></pre>
+
+<p>The script mixes GiB amounts with per-GB prices, a 7.4 percent approximation that does not change the order of magnitude. Lines two and four matter more: 4096 bytes is exactly one page, and 62500 blocks fit in a 16-bit block ID. Those two facts are the ground everything else is built on.</p>
+
+<h2>Why SSD can hold the hot path</h2>
+
+<p>Sparse attention only reads a small slice of history per step. MSA2 moved from MSA's 128-token blocks to 16-token blocks and from top-16 to top-128, keeping a 2048-token budget but selecting eight times more finely. The indexer uses Softmax Pool to fold every four neighboring index keys into one: a 16-token block drops from 4096 bytes of index to 288 bytes, a 14.2-fold reduction. Compressed active-session indexes stay in HBM, where even 1M context across 68 layers is only 1.14 GiB; selection never touches the SSD.</p>
+
+<p>The central trick is two-layer lookahead. MSA2 computes the block choices for layer n at layer n-2, leaving two MoE blocks and one attention block, roughly a 600 to 1140 microsecond window (as reported by QbitAI on 2026-12-08) in which the accelerator asynchronously fetches blocks from SSD. The indexer was retrained, so it produces the final selection rather than a guess; there is no Janus-style corrective read when a prediction misses.</p>
+
+<p>To check whether that window is wide enough, use the paper's measured upper bound of 294 to 311 distinct blocks per step:</p>
+
+<pre><code>$ python3 fetch_window.py
+#!/usr/bin/env python3
+# Can the 2-layer lookahead window hide the SSD reads? Stdlib only.
+BLOCK = 4096
+DISTINCT = (294, 311)
+WINDOWS_US = (600, 1140)
+SELECTED = 128
+BLOCK_TOKENS = 16
+BUDGET_TOKENS = 2048
+
+print("selected per layer    : %d blocks x %d tokens = %d tokens" % (
+    SELECTED, BLOCK_TOKENS, BUDGET_TOKENS))
+for n in DISTINCT:
+    payload = n * BLOCK
+    print("working set           : %d blocks = %.2f MiB" % (n, payload / 1048576))
+    for us in WINDOWS_US:
+        need = payload / (us / 1_000_000) / 1e9
+        print("  window %4d us      : needs %.2f GB/s" % (us, need))
+print("100 GbE RoCEv2 limit  : %.2f GB/s" % (100e9 / 8 / 1e9))
+print("8x NVMe at 6 GB/s     : %.2f GB/s" % (8 * 6.0))
+</code></pre>
+
+<pre><code>selected per layer    : 128 blocks x 16 tokens = 2048 tokens
+working set           : 294 blocks = 1.15 MiB
+  window  600 us      : needs 2.01 GB/s
+  window 1140 us      : needs 1.06 GB/s
+working set           : 311 blocks = 1.21 MiB
+  window  600 us      : needs 2.12 GB/s
+  window 1140 us      : needs 1.12 GB/s
+100 GbE RoCEv2 limit  : 12.50 GB/s
+8x NVMe at 6 GB/s     : 48.00 GB/s
+</code></pre>
+
+<p>One to two GB/s is needed, and a single 100 GbE link tops out at 12.5 GB/s in theory. That only works if the path does not bounce back through the CPU: on CUDA, GPU warps drive RoCEv2 RC queue pairs through DOCA GPUNetIO; on Ascend 950DT, an AIV drives a UDMA queue. On the SSD host, <code>mflashkv_target.ko</code> takes exclusive control of the NVMe controller and exports queues, data slots and doorbells.</p>
+
+<h2>The most valuable number is read stall</h2>
+
+<p>The paper gives a clean comparison. At 768 sessions the KV still fits in HBM: MFlashKV sustains 38.5K output tokens per second against 38.8K for all-HBM, retaining 99.3 percent, and read stall is only 1.7 percent of decode time versus 23.4 percent for Janus on the same SSDs. Janus discovers misses after the exact selection, which puts correction reads on the critical path.</p>
+
+<p>At 1152 sessions the KV outgrows HBM and fills host DRAM, and the gap opens up. All-HBM collapses to 2.1K tokens per second because evicted histories must be recomputed. HiCache moves 29.9 TB over a 600 second window, about 3.1 GB/s per rank, reaching 38.6K tokens/s but raising median TPOT to 23.3 ms. MFlashKV grows its batch 1.50 times to 50.7 requests per rank, raises median TPOT only 20.3 percent to 17.1 ms, and lifts throughput 23.6 percent to 47.6K tokens/s. Against Janus that is 1.5 to 1.8 times the output throughput and 48 to 52 percent lower per-token latency.</p>
+
+<p>The shared SSD pool also removes an old scheduler constraint. With local DRAM caches, routing the next turn of a session to another node duplicates the prefix, so schedulers pin requests to the node holding the cache. With a remote shared pool any decode node can fetch any history, and load balancing finally means something.</p>
+
+<h2>Read the red lines before you try it</h2>
+
+<p>The repo is MIT licensed with the last commit on 2026-12-06. CUDA needs a Hopper or newer GPU, a RoCEv2 NIC supported by DOCA 3.4, and GPUDirect RDMA. Ascend needs AArch64, Ascend 950 AIV, CANN 9.2.0 and matching ACLSHMEM sources. The SSD target needs a kernel build tree matching the running kernel. Run <code>make</code> to list targets, then choose <code>make -j cuda DEPTH=256</code> or <code>make -j ascend</code>.</p>
+
+<p>The dangerous part is not the build, it is the write example. The README highlights this in capitals: writes bypass the filesystem and count 4 KiB blocks from block zero of namespace 1. A block may hold file contents or filesystem metadata; overwrite the wrong one and the whole disk will not mount. Rebinding the driver cannot undo it. Use a dedicated offline SSD. Before loading the target, unmount filesystems, disable swap on that controller, check that <code>getconf PAGESIZE</code> is 4096, and verify <code>SSD_BDF</code> and <code>SSD_SERIAL</code>.</p>
+
+<p>So read the result carefully: MFlashKV shows that model-storage co-design can move cold KV out of HBM without paying a latency tax. It does not mean HBM is obsolete. Weights, active compute data and hot caches still need fast memory. The 99.4 percent is a media bill, and collecting it requires a model willing to be retrained around a two-layer lookahead indexer.</p>
+
+<p>Sources: MiniMax-AI/MFlashKV README and paper PDF (last commit 2026-12-06); MiniMax-M4: Scaling Model Intelligence Under Compute Constraints, arXiv:2612.11484 (2026-12-07); MFlashKV: LLM Model and Storage Infrastructure Co-Design for High-Performance Sparse Attention Serving; QbitAI report on 2026-12-08; Aiera and GitHub Trending as same-day context.</p>"""
+},
 "dr-tulu2-simulated-search-2026": {
     "slug": "dr-tulu2-simulated-search-2026",
     "category": "ai",
