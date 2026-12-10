@@ -50,6 +50,215 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "theta-weight-space-foundation-model-2026",
+    "category": "ai",
+    "date": "2026-12-10",
+    "updated": "2026-12-10",
+    "tags": ["Theta", "权重空间基础模型", "模型压缩", "权重 token"],
+    "title": "Theta 权重空间基础模型：5 万个网络被切成 1700 亿个权重 token | DevTools 博客",
+    "description": "Weight Space Labs 2026-12-09 发布 Theta：从 320 万个 Hugging Face 模型中筛出 5 万个做预训练，把权重按神经元切成 256 维 token，累计 1700 亿权重 token、3B 参数。94% 近邻同域、ResNet-50 压缩 2 倍后 10 步隐空间精修到 67.4%、CIFAR-10 少 2.8 倍步数到 66%。本文拆开 token 化规则、变分隐空间与 token 预算，附可运行脚本自己算一遍 ResNet-50 的 10.19 万 token。素材来自 Theta 官方技术页、机器之心 2026-12-10、Hacker News 2026-12-09。",
+    "keywords": "Theta, 权重空间基础模型, weight space foundation model, 神经网络基础模型, 权重 token, 256 维 token, Weight Space Learning, 权重空间编程, GPT-6 Astra 改权重, Theta 怎么用, Theta 如何复现, 如何用 Theta 压缩模型, Theta latent optimization tutorial, 模型权重当数据模态, 隐空间精修, VAE 权重编码, LAPE 位置编码, Hugging Face 5 万模型, ResNet-50 权重压缩, 如何降低微调成本, 权重 tokenization 计算, 如何计算模型 token 预算, weight space 教程, 模型血缘检索, 170B weight tokens, 如何判断权重空间模型是否可用",
+    "h1": "Theta 权重空间基础模型：把 5 万个神经网络变成 1700 亿个权重 token",
+    "summary": "3.2M 模型池筛出 5 万个，按神经元切成 256 维权重 token，3B 参数的变分自编码器学会读、重建、优化整个网络。这不是又一个 LLM，而是把权重本身当成一种数据模态。",
+    "related": [("权重空间编程：让大模型直接改模型权重", "blog/weight-space-programming-2026/"), ("长上下文的 KV 缓存压缩账本", "blog/kv-cache-compression-long-context-2026/"), ("本地 MoE 服务的显存与带宽反解", "blog/local-moe-serving-freetoken-colibri-2026/")],
+    "body": """<p>四个数字先摆出来：320 万个开放权重模型组成初始池，筛出 5 万个用于训练，每个模型切成 256 维的权重 token，累计 1700 亿个 token，最终训出 3B 参数的 Theta。这是 Weight Space Labs 与圣加仑大学团队 2026-12-09 发布的技术页给出的口径（机器之心 2026-12-10 同步报道，Hacker News 当天 561 分、182 条评论）。它做的不是又一个聊天模型，而是把神经网络的权重本身当成一种数据模态来预训练。</p>
+
+<p>这个思路有个很实际的动机。让 GPT-6 Astra 直接改权重是可行的：它能从原始权重认出 RL 策略玩的是哪款游戏，改 3.5% 的权重修好一个自动驾驶策略，甚至从零合成 MinAtar 游戏策略（Theta 技术页引用 Weight Space Programming，2026-11）。但 Astra 读权重的方式是把数字写成文本，大约两个 token 一个权重。修复那个 17.2 万权重的汽车策略，单轮就吃了 35.5 万输入 token；对 0.8B 语言模型做一次编辑会话，累计 150 万 token；要把一个小语言模型的每个权重都读一遍，是几亿到几十亿 token 的账单。本站在 <a href="/blog/weight-space-programming-2026/">权重空间编程那篇</a>里拆过这条路的能力边界，它的成本边界同样清楚。</p>
+
+<h2>Theta 的 256 维权重 token 是按神经元切的，不是随手取的</h2>
+
+<p>Theta 把每个权重矩阵按行切片，每 256 个权重一个 token，也就是让同一个神经元的输入权重尽量待在一起。宽矩阵一行会产生多个 token，不足 256 的尾部补零；LayerNorm 这类一维参数被当成单行处理。每个 token 还带上它在张量里的 [行, 列] 坐标，层的信息交给团队新做的 LAPE（language-augmented positional embedding）来编码。一个模型最终变成 N × 256 的矩阵，N 就是序列长度。</p>
+
+<p>为什么偏偏是 256？这是序列长度和单 token 信息密度之间的交换。token 越大，序列越短，整网推理才可能在单卡上装下；但每个 token 塞进更多数字，重建就越难学。论文给的实测是：低于 256 时显存和训练时间都快速上升，高于 256 之后节省趋于平缓，而建模难度继续增加。这个取舍和 ViT 选 16×16 patch 是同一类问题。实际训练时窗口取 2048 个 token，整网序列长度主要影响推理时的显存曲线。</p>
+
+<h2>检索、重建、训练是三件事，别混成一个结论</h2>
+
+<p>官方给出三个能力演示，各自的成熟度差得很远。</p>
+
+<ul>
+<li><strong>嵌入模型</strong>：把 5 万个 Hugging Face 模型投进隐空间，94% 的情况下最近邻来自同一个领域（文本、视觉、音频等）。这是个很朴素的指标，但意味着模型血缘检索和存储索引有了一种不读配置文件就能做的方法。</li>
+<li><strong>重建与精修</strong>：Theta 能重建没见过的网络并把权重压缩 2 倍。重建出的 ImageNet ResNet-50 top-1 是 60.4%，在隐空间走 10 步精修后到 67.4%；原始模型是 76.3%。压缩 2 倍换掉 8.9 个点，精修只拿回 7 个点——这个缺口必须写在结论里，不能只报 67.4%。</li>
+<li><strong>隐空间训练</strong>：一个小 CIFAR-10 CNN 达到 66% 测试准确率所需的步数，比在权重上跑 Adam 少 2.8 倍。Theta 从没为这件事训练过。对照组的 Weight Space Programming 让 LLM 写出同款网络，生成约 3.8 万 token，准确率停在 31.8%。</li>
+</ul>
+
+<p>三者里只有第一个接近可用工具；第二个是有损压缩；第三个是早期信号。Theta 是变分自编码器，隐空间平滑可微，理论上能从采样中生成功能正常的网络，但官方措辞是「可能让训练变得没必要」，不是已经做到。</p>
+
+<h2>自己算一遍 token 账</h2>
+
+<p>论文说 ResNet-50 的 2560 万权重约等于 10 万个权重 token，Llama-3.2-1B 约 480 万。按上面那条切分规则，用标准 ResNet-50 的 bottleneck 形状就能复算，不需要下载模型权重：</p>
+
+<pre><code>from math import ceil, prod
+
+
+def tokens(shape):
+    if len(shape) == 1:
+        rows, cols = 1, shape[0]
+    elif len(shape) == 4:
+        rows, cols = shape[0], prod(shape[1:])
+    else:
+        rows, cols = prod(shape[:-1]), shape[-1]
+    n = rows * ceil(cols / 256)
+    return n, rows * cols, n * 256 - rows * cols
+
+
+shapes = [("conv1", (64, 3, 7, 7))]
+for out_ch, bottleneck, in_ch, blocks, stride in (
+    (256, 64, 64, 3, 1),
+    (512, 128, 256, 4, 2),
+    (1024, 256, 512, 6, 2),
+    (2048, 512, 1024, 3, 2),
+):
+    for i in range(blocks):
+        shapes.append(("l%d_%d_a" % (out_ch, i), (bottleneck, in_ch, 1, 1)))
+        shapes.append(("l%d_%d_b" % (out_ch, i), (bottleneck, bottleneck, 3, 3)))
+        shapes.append(("l%d_%d_c" % (out_ch, i), (out_ch, bottleneck, 1, 1)))
+        if i == 0:
+            shapes.append(("l%d_ds" % out_ch, (out_ch, in_ch, 1, 1)))
+        in_ch = out_ch
+
+shapes.append(("fc", (1000, 2048)))
+
+total_w = total_t = total_pad = 0
+for name, shape in shapes:
+    t, w, pad = tokens(shape)
+    total_t += t
+    total_w += w
+    total_pad += pad
+
+print("tensors:", len(shapes))
+print("ResNet-50 weights: %.3f M" % (total_w / 1e6))
+print("weight tokens   : %.1f K" % (total_t / 1000))
+print("padding waste   : %.1f%%" % (100 * total_pad / (total_t * 256)))
+print("LLM tokens (2/weight): %.1f M" % (total_w * 2 / 1e6))
+print("Llama-3.2-1B approx tokens: %.2f M" % (1.24e9 / 256 / 1e6))
+print("car policy 172k weights -&gt; LLM tokens: %.0f K" % (172000 * 2 / 1000))
+for name, shape in [("q_proj", (4096, 4096)), ("embed", (128256, 2048)), ("ln", (256,))]:
+    t, w, pad = tokens(shape)
+    print("%-7s weights=%9d tokens=%8d pad=%6.1f%%" % (name, w, t, 100 * pad / (t * 256)))</code></pre>
+
+<p>输出（本机 Python 3.13 实测）：</p>
+
+<pre><code>tensors: 54
+ResNet-50 weights: 25.503 M
+weight tokens   : 101.9 K
+padding waste   : 2.2%
+LLM tokens (2/weight): 51.0 M
+Llama-3.2-1B approx tokens: 4.84 M
+car policy 172k weights -&gt; LLM tokens: 344 K
+q_proj  weights= 16777216 tokens=   65536 pad=   0.0%
+embed   weights=262668288 tokens= 1026048 pad=   0.0%
+ln      weights=      256 tokens=       1 pad=   0.0%</code></pre>
+
+<p>10.19 万 token 对上官方的「约 10 万」，补零只浪费 2.2%，行切分规则基本被验证。真正刺眼的是第四行：同样一个 ResNet-50，让 LLM 按文本读权重要 5100 万 token，是 Theta 的 500 倍。1700 亿权重 token 的训练集之所以可能，靠的就是这个 500 倍的压缩比。</p>
+
+<h2>现在可以碰什么，先别碰什么</h2>
+
+<p>模型和代码示例已在 Hugging Face 的 weightspacelabs/theta collection 与 GitHub 的 weightspacelabs/theta 仓库开放。想验证的话，先做三件小事：拿自己领域的一批 checkpoint 跑 embed，看最近邻是不是真的按领域聚；拿一个没进训练集的小模型做 2 倍压缩，量一下精度掉多少、精修 10 步能回多少；把权重 token 数算进现有微调成本表，和 LoRA 比一次总账。</p>
+
+<p>别急着替换训练流程。官方演示集中在 ResNet-50 和 CIFAR-10 这个量级，没有证据表明隐空间生成能替代从零训练 1B 以上模型；变分编码的模糊性会直接影响需要精确数值的场景；排列对称性靠 LAPE 缓解，不等于彻底解决。把 Theta 当成一个可检索的模型索引加上一个粗糙的权重编辑器，比当成训练范式革命更接近当下的事实。</p>
+
+<p>权重作为一种模态被规模化预训练，这件事本身已经成立；能不能变成日常工具，取决于那 8.9 个百分点的缺口什么时候被填平。</p>""",
+}
+,
+{
+    "slug": "textgrain-watermark-robustness-2026",
+    "category": "security",
+    "date": "2026-12-10",
+    "updated": "2026-12-10",
+    "tags": ["textGrain", "AI 文本水印", "内容溯源", "检测鲁棒性"],
+    "title": "textGrain 水印删掉 20% 的词就掉到 47%：溯源系统怎么记 token 的账 | DevTools 博客",
+    "description": "OpenAI 2026-12 扩展研究：textGrain 对未编辑的 GPT-5.4 文本检出率约 90%，随机删 20% 词后降到 47.26%，换 6% 同义词后还有 80.37%。本文从 openai/textgrain 的 Apache 2.0 参考实现拆开 window=3、BLAKE3 分块、Gumbel 打分、β 信息预算与 Gamma 检验，解释为什么删词和换词给出的破坏曲线完全不同，附可运行实验：β 从 0.36 降到 0.05，干净文本 p 值从 3.59e-82 升到 4.01e-15。素材来自 OpenAI 论文与 GitHub、THE DECODER 2026-12-10。",
+    "keywords": "textGrain, OpenAI 文本水印, AI 文本水印如何检测, textgrain 怎么用, textgrain 检出率, 文本水印鲁棒性, token 水印, BLAKE3 水印, Gumbel 水印采样, 熵校准水印, gamma 检测 p 值, 如何检测 ChatGPT 文本水印, how to detect watermarked AI text, textgrain tutorial step by step, textgrain fix low detection rate, SynthID-Text 对比, TextSeal 对比, EU AI Act 水印要求, 水印假阳性率 alpha, 同义词替换绕过水印, 删词攻击水印, 内容溯源 C2PA, AI 文本检测实战, textgrain python 示例, 如何验证文本水印是否可靠, 水印信息预算 beta",
+    "h1": "textGrain 水印 90% 检出率的分母：删 20% 的词就剩 47.26%",
+    "summary": "水印不在文字里，而在受密钥控制的 token 采样偏置里。window=3 的上下文账本、BLAKE3 分块和 β 信息预算决定了它抗什么、怕什么。",
+    "related": [("AI 生成内容的溯源与水印边界", "blog/ai-crypto-joint-statement-migration-2026/"), ("Agent 行为的可观测性闸门", "blog/neuralese-agent-observability-2026/"), ("第三方脚本劫持与供应链校验", "blog/optimizely-third-party-script-hijack-2026/")],
+    "body": """<p>90% 和 47.26% 之间隔着一个删除键。</p>
+
+<p>OpenAI 在 2026 年 12 月公布的扩展研究里给出这组数字：未编辑的 GPT-5.4 带水印文本，textGrain 检出率约 90%；随机删掉 20% 的词，掉到 47.26%；同组测试里 Google DeepMind 的 SynthID-Text 是 43.45%，TextSeal 是 38.78%。换成替换约 6% 的同义词，textGrain 还能检出 80.37%（THE DECODER 2026-12-10 报道，OpenAI 论文《textGrain: Entropy-Calibrated Watermarking for Language Model Text》2026-12）。代码以 Apache 2.0 放在 openai/textgrain 仓库。这套系统值得拆开看，不是因为它准，而是因为它的失败方式把「给文本打水印」这件事的真实结构暴露得很干净。</p>
+
+<h2>水印不贴在字上，贴在 token 的位置关系上</h2>
+
+<p>参考实现只有单文件，默认参数是 window=3、blocks=32、columns=64、beta=0.36。每生成一个 token，先用密钥和前面 3 个 token 的 ID 派生两条 BLAKE3 流：一条把候选 token ID 映射到 32 个块（取分区字低 5 位），另一条为每个块生成 64 列分数，分数由均匀数经 Gumbel 变换得到。随后用一套传输计划把原始概率质量向高分列搬，搬运量受 beta 约束：信息量按 token 熵的比例封顶。采样时只改概率分布，不插入任何特殊字符。</p>
+
+<p>检测端反过来做。遍历 token 序列，遇到一个完整且此前没出现过的 3-token 上下文，就用同样密钥找到当前 token 所在的块，读出第 0 列分数，变换成近似 Exp(1) 的变量并累加。空假设下这个和服从 Gamma 分布，算尾概率得到 p 值，小于 alpha（示例用 0.05）就判为有水印。注意检测器吃的是 token ID 序列，不是自然语言字符串——这一点在落地时比算法本身更容易出错。</p>
+
+<h2>textGrain 水印为什么怕删词：窗口 3 与 BLAKE3 分块</h2>
+
+<p>删词和换词破坏的是两个不同的环节，用「改了百分之几的文本」完全看不出来。</p>
+
+<p>删掉一个 token，会连带毁掉它后面 3 个位置的记账资格：那些位置的上下文窗口不再完整，检测器直接跳过。本机用官方实现跑 160 个 token 的序列，干净文本的 scored=157，随机删 20% 之后降到 119，少了 24%。</p>
+
+<p>同义词替换则几乎不减少记账数量：token 总数没变，上下文窗口仍然是新的，scored 还是 157。但被替换的 token ID 会落到另一个 BLAKE3 块里，它自己的分数变了；它作为上下文成员，还会改掉后面 3 个位置的派生密钥。所以 scored 一样，p 值照样塌。在 beta=0.05 的弱水印设置下，干净文本 p=4.01e-15，替换 6% 之后 p=6.42e-09，弱了约 6 个数量级。</p>
+
+<p>这就是为什么拿「文本改动率」评估水印鲁棒性会误判：一种攻击打掉的是账本条目，另一种打掉的是账本里的值。</p>
+
+<h2>beta 是旋钮，不是开关</h2>
+
+<p>论文强调 textGrain 可以连续调节水印对采样的约束强度，代价是文本质量和检测可靠性之间的取舍。参考实现把这个旋钮叫 beta。本机同一条序列、同一个密钥，只改 beta：</p>
+
+<pre><code>import random
+import textgrain as tg
+
+KEY = bytes([0x11]) * 32
+LAYOUT = tg.Layout()
+VOCAB = 512
+PROBS = {t: 1.0 / ((t % 64) + 1) ** 0.7 for t in range(VOCAB)}
+
+
+def generate(rng, beta):
+    history = tg.History(LAYOUT)
+    out = []
+    for _ in range(160):
+        step = tg.embed(PROBS, history, KEY, beta=beta)
+        support = [t for t, p in step.probabilities.items() if p > 0]
+        out.append(rng.choices(support, weights=[step.probabilities[t] for t in support], k=1)[0])
+        history.accept(out[-1])
+    return out
+
+
+def show(label, tokens, beta):
+    d = tg.detect(tokens, KEY, LAYOUT, 0.05)
+    print("beta=%.2f %-6s scored=%3d  p=%.3g  alpha_hit=%s" % (
+        beta, label, d.scored, d.p_value if d.p_value is not None else float("nan"), d.detected))
+
+
+for beta in (0.36, 0.15, 0.05):
+    rng = random.Random(20261210)
+    tokens = generate(rng, beta)
+    deleted = [t for t in tokens if rng.random() &gt;= 0.20]
+    synonym = [t ^ 1 if rng.random() &lt; 0.06 else t for t in tokens]
+    show("clean", tokens, beta)
+    show("del20", deleted, beta)
+    show("syn6", synonym, beta)</code></pre>
+
+<p>跑法：先 <code>pip install blake3</code>，把仓库里的 <code>textgrain.py</code> 下载到同目录，把上面代码存成 <code>probe.py</code>，执行 <code>python probe.py</code>。本机输出：</p>
+
+<pre><code>beta=0.36 clean  scored=157  p=3.59e-82  alpha_hit=True
+beta=0.36 del20  scored=119  p=2.21e-26  alpha_hit=True
+beta=0.36 syn6   scored=157  p=4.72e-55  alpha_hit=True
+beta=0.15 clean  scored=157  p=7.17e-48  alpha_hit=True
+beta=0.15 del20  scored=119  p=2.41e-15  alpha_hit=True
+beta=0.15 syn6   scored=157  p=2.86e-36  alpha_hit=True
+beta=0.05 clean  scored=157  p=4.01e-15  alpha_hit=True
+beta=0.05 del20  scored=119  p=3.22e-06  alpha_hit=True
+beta=0.05 syn6   scored=157  p=6.42e-09  alpha_hit=True</code></pre>
+
+<p>beta 从 0.36 降到 0.05，干净文本的 p 值差了 67 个数量级；三个编辑场景的排序也变了：强水印下删词比换词更致命，弱水印下反过来。注意这是合成分布上的机制演示，不是对官方 90% 与 47.26% 的复现——真实模型的词表、熵分布、文本长度和测试协议都不同，别把这里的数字当产品指标。</p>
+
+<h2>把 90% 当承诺，就会踩坑</h2>
+
+<ul>
+<li><strong>分母要说清</strong>：90% 的分母是未编辑的带水印样本，不是「所有 AI 文本」。改写、翻译、摘要之后基本无效。</li>
+<li><strong>alpha 是假阳性预算</strong>：0.05 意味着在无关文本上平均每 20 次允许 1 次误报。把它调到更严，编辑后的检出率只会更低。</li>
+<li><strong>跨方案横比要小心</strong>：Pangram 一类检测器宣称的准确率来自不同任务设定，随机删词和人为改写不是同一件事，直接比百分比没有意义（THE DECODER 2026-12-10 也强调这一点）。</li>
+<li><strong>密钥和 token ID 必须留存</strong>：检测依赖生成时的密钥、布局参数和原始 token 序列。只存导出的纯文本，事后补做检测是做不到的。</li>
+<li><strong>合规范围有限</strong>：OpenAI 目前只在欧盟强制加水印，其他地区的 API 用户可选；把「有水印」当成全球通用事实会误判。</li>
+</ul>
+
+<p>水印能给出的最好结果，是一个低误报的溯源信号，不是一个内容 authored-by-AI 的判决书。想把它接进业务，先把 alpha、保留期限和 token ID 存储成本一起算进方案，再决定要不要依赖那个 90%。</p>""",
+}
+,
+{
     "slug": "harness-tax-agent-efficiency-2026",
     "category": "tooling",
     "date": "2026-12-09",

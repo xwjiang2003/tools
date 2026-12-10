@@ -6,6 +6,215 @@
 """
 
 ARTICLES_EN = {
+"theta-weight-space-foundation-model-2026": {
+    "slug": "theta-weight-space-foundation-model-2026",
+    "category": "ai",
+    "date": "2026-12-10",
+    "updated": "2026-12-10",
+    "tags": ["Theta", "Weight Space Models", "Model Compression", "Weight Tokens"],
+    "title": "Theta Weight Space Foundation Model: 50,000 Networks Cut Into 170B Tokens | DevTools Blog",
+    "description": "Weight Space Labs released Theta on 2026-12-09: 50,000 curated models from a pool of 3.2M Hugging Face checkpoints, weights sliced neuron by neuron into 256-dimensional tokens, 170B weight tokens, 3B parameters. 94 percent same-domain nearest neighbors, a 2x compressed ResNet-50 refined to 67.4 percent in ten latent steps, and a CIFAR-10 CNN reaching 66 percent in 2.8x fewer steps than Adam. This post explains the tokenization rule, the variational latent space, and the token budget, with a runnable script that recomputes the 101.9K tokens for ResNet-50. Sources: Theta technical page, jiqizhixin 2026-12-10, Hacker News 2026-12-09.",
+    "keywords": "Theta, weight space foundation model, neural network foundation model, weight tokens, 256 dimensional tokens, Weight Space Learning, weight space programming, GPT-6 Astra weight editing, how to use Theta, how to reproduce Theta, how to compress a model with Theta, Theta latent optimization tutorial, weights as a data modality, latent refinement, variational weight autoencoder, LAPE positional embedding, 50000 Hugging Face models, ResNet-50 weight compression, how to reduce fine tuning cost, weight tokenization calculation, how to calculate model token budget, weight space tutorial, model lineage retrieval, 170B weight tokens, how to evaluate a weight space model",
+    "h1": "Theta turns 50,000 neural networks into 170 billion weight tokens",
+    "summary": "A 3.2M model pool narrowed to 50,000, sliced neuron by neuron into 256-weight tokens, then fed to a 3B variational autoencoder that can read, rebuild and optimize whole networks. This is not another chatbot; weights become a data modality.",
+    "related": [("Weight Space Programming: editing model weights with an LLM", "blog/weight-space-programming-2026/"), ("The KV cache compression ledger for long context", "blog/kv-cache-compression-long-context-2026/"), ("Memory and bandwidth for local MoE serving", "blog/local-moe-serving-freetoken-colibri-2026/")],
+    "body": """<p>Four numbers first. A pool of 3.2 million open-weight models, 50,000 curated for training, each model sliced into 256-weight tokens, 170 billion weight tokens in total, and a 3B-parameter model named Theta. Those are the figures on the technical page published by Weight Space Labs and the University of St. Gallen on 2026-12-09 (jiqizhixin covered it on 2026-12-10; the Hacker News thread drew 561 points and 182 comments that day). It is not another chat model. It is a foundation model pretrained on network weights treated as a data modality.</p>
+
+<p>The motivation is concrete. Letting GPT-6 Astra edit weights works: it can identify which Atari game an RL policy was trained on from raw weights, repair a broken driving policy by changing 3.5 percent of its weights, and synthesize MinAtar policies from scratch. But Astra reads weights as text, roughly two tokens per number. Repairing the 172,000-weight car policy consumed 355,000 input tokens in a single turn; one editing session on a 0.8B language model accumulated 1.5 million tokens. Reading every weight of even a small LM costs hundreds of millions to billions of tokens. Our earlier piece on weight space programming covered the capability side; the cost side is just as sharp.</p>
+
+<h2>Theta 256-weight tokens are cut by neuron, not by convenience</h2>
+
+<p>Every weight matrix is sliced row by row, 256 weights per token, so one neuron's incoming weights stay together. Wide matrices yield several tokens per row, and a short tail is zero-padded. One-dimensional parameters such as LayerNorm weights are treated as a single row. Each token also records its [row, column] position inside the tensor; layer identity is handled by a new positional scheme called LAPE. A model becomes an N by 256 matrix, where N is the sequence length.</p>
+
+<p>Why 256? It trades sequence length against information density per token. Bigger tokens shorten the sequence, which is what makes whole-network inference fit on one GPU, but they pack more numbers into each token and make reconstruction harder. The reported measurements show memory and training time rising fast below 256, then flattening above it while modelling difficulty keeps climbing. The same tradeoff produced the 16 by 16 patch in the original Vision Transformer. Training uses windows of 2,048 tokens; the full-network sequence length mainly governs inference memory.</p>
+
+<h2>Retrieval, reconstruction and training are three different claims</h2>
+
+<p>The official page shows three demos with very different maturity.</p>
+
+<ul>
+<li><strong>Embedding models</strong>: project 50,000 Hugging Face models into the latent space; 94 percent of the time the nearest neighbor comes from the same domain (text, vision, audio). Modest metric, but it suggests model lineage lookup and storage indexing without parsing config files.</li>
+<li><strong>Reconstruction and refinement</strong>: Theta rebuilds unseen networks at 2x weight compression. A reconstructed ImageNet ResNet-50 reaches 60.4 percent top-1, then 67.4 percent after ten latent refinement steps, against 76.3 percent for the original. Two times compression costs 8.9 points and refinement recovers seven. The gap belongs in the conclusion, not just the 67.4.</li>
+<li><strong>Latent training</strong>: a small CIFAR-10 CNN reaches 66 percent test accuracy in 2.8x fewer steps than Adam on the weights, although Theta was never trained for it. The Weight Space Programming control wrote a similar network with an LLM, generated about 38,000 tokens, and stalled at 31.8 percent.</li>
+</ul>
+
+<p>Only the first is close to a usable tool. The second is lossy compression. The third is an early signal. Theta is a variational autoencoder with a smooth differentiable latent space, so sampling functional networks is possible in principle, but the official wording says it may make training obsolete, not that it has.</p>
+
+<h2>Run the token budget yourself</h2>
+
+<p>The paper says 25.6M ResNet-50 weights are about 100,000 weight tokens and Llama-3.2-1B about 4.8M. Using the row-slicing rule above and standard bottleneck shapes, you can recompute that without downloading any weights:</p>
+
+<pre><code>from math import ceil, prod
+
+
+def tokens(shape):
+    if len(shape) == 1:
+        rows, cols = 1, shape[0]
+    elif len(shape) == 4:
+        rows, cols = shape[0], prod(shape[1:])
+    else:
+        rows, cols = prod(shape[:-1]), shape[-1]
+    n = rows * ceil(cols / 256)
+    return n, rows * cols, n * 256 - rows * cols
+
+
+shapes = [("conv1", (64, 3, 7, 7))]
+for out_ch, bottleneck, in_ch, blocks, stride in (
+    (256, 64, 64, 3, 1),
+    (512, 128, 256, 4, 2),
+    (1024, 256, 512, 6, 2),
+    (2048, 512, 1024, 3, 2),
+):
+    for i in range(blocks):
+        shapes.append(("l%d_%d_a" % (out_ch, i), (bottleneck, in_ch, 1, 1)))
+        shapes.append(("l%d_%d_b" % (out_ch, i), (bottleneck, bottleneck, 3, 3)))
+        shapes.append(("l%d_%d_c" % (out_ch, i), (out_ch, bottleneck, 1, 1)))
+        if i == 0:
+            shapes.append(("l%d_ds" % out_ch, (out_ch, in_ch, 1, 1)))
+        in_ch = out_ch
+
+shapes.append(("fc", (1000, 2048)))
+
+total_w = total_t = total_pad = 0
+for name, shape in shapes:
+    t, w, pad = tokens(shape)
+    total_t += t
+    total_w += w
+    total_pad += pad
+
+print("tensors:", len(shapes))
+print("ResNet-50 weights: %.3f M" % (total_w / 1e6))
+print("weight tokens   : %.1f K" % (total_t / 1000))
+print("padding waste   : %.1f%%" % (100 * total_pad / (total_t * 256)))
+print("LLM tokens (2/weight): %.1f M" % (total_w * 2 / 1e6))
+print("Llama-3.2-1B approx tokens: %.2f M" % (1.24e9 / 256 / 1e6))
+print("car policy 172k weights -&gt; LLM tokens: %.0f K" % (172000 * 2 / 1000))
+for name, shape in [("q_proj", (4096, 4096)), ("embed", (128256, 2048)), ("ln", (256,))]:
+    t, w, pad = tokens(shape)
+    print("%-7s weights=%9d tokens=%8d pad=%6.1f%%" % (name, w, t, 100 * pad / (t * 256)))</code></pre>
+
+<p>Output from a local Python 3.13 run:</p>
+
+<pre><code>tensors: 54
+ResNet-50 weights: 25.503 M
+weight tokens   : 101.9 K
+padding waste   : 2.2%
+LLM tokens (2/weight): 51.0 M
+Llama-3.2-1B approx tokens: 4.84 M
+car policy 172k weights -&gt; LLM tokens: 344 K
+q_proj  weights= 16777216 tokens=   65536 pad=   0.0%
+embed   weights=262668288 tokens= 1026048 pad=   0.0%
+ln      weights=      256 tokens=       1 pad=   0.0%</code></pre>
+
+<p>101.9K matches the official roughly 100K, and padding wastes only 2.2 percent, so the row-slicing rule checks out. The fourth line is the striking one: the same ResNet-50 costs 51M tokens when an LLM reads its weights as text, 500 times the Theta representation. That 500x ratio is what makes a 170B-token training set possible.</p>
+
+<h2>What to touch now, and what to leave alone</h2>
+
+<p>Models and code examples are open in the weightspacelabs/theta collection on Hugging Face and the weightspacelabs/theta GitHub repository. Three small experiments are worth running first: embed a batch of checkpoints from your own domain and check whether nearest neighbors really cluster; compress a small unseen model by 2x and measure both the accuracy drop and the recovery after ten refinement steps; add weight tokens to your fine-tuning cost sheet and compare the total against LoRA.</p>
+
+<p>Do not replace your training pipeline yet. The official demos live at ResNet-50 and CIFAR-10 scale, with no evidence that latent generation replaces training from scratch above 1B parameters. Variational blur matters when exact numbers are required, and LAPE mitigates permutation symmetry rather than eliminating it. Treating Theta as a searchable model index plus a coarse weight editor is closer to the current facts than calling it a new training paradigm.</p>
+
+<p>Weights have been pretrained at scale as a modality. Whether that becomes an everyday tool depends on when somebody closes those 8.9 points.</p>""",
+}
+,
+"textgrain-watermark-robustness-2026": {
+    "slug": "textgrain-watermark-robustness-2026",
+    "category": "security",
+    "date": "2026-12-10",
+    "updated": "2026-12-10",
+    "tags": ["textGrain", "AI Text Watermarking", "Content Provenance", "Detection Robustness"],
+    "title": "textGrain Detection Falls to 47% After 20 Percent Word Deletion | DevTools Blog",
+    "description": "OpenAI's December 2026 study reports about 90 percent textGrain detection on unedited GPT-5.4 output, 47.26 percent after randomly deleting 20 percent of words, and 80.37 percent after replacing roughly 6 percent with synonyms. We open the Apache 2.0 reference implementation from openai/textgrain and trace window=3 context ledgers, BLAKE3 block mapping, Gumbel scores, the beta information budget and the Gamma test. A runnable experiment shows how beta from 0.36 to 0.05 moves clean-text p-values from 3.59e-82 to 4.01e-15. Sources: OpenAI paper and GitHub, THE DECODER 2026-12-10.",
+    "keywords": "textGrain, OpenAI text watermarking, how to detect AI text watermark, textgrain tutorial, textgrain detection rate, watermark robustness, token watermark, BLAKE3 watermark, Gumbel sampling watermark, entropy calibrated watermarking, gamma test p value, how to detect watermarked ChatGPT text, textgrain tutorial step by step, textgrain fix low detection rate, SynthID-Text comparison, TextSeal comparison, EU AI Act watermark rules, watermark false positive alpha, synonym substitution bypass, word deletion attack on watermarks, content provenance C2PA, AI text detection in practice, textgrain python example, how to verify a text watermark is reliable, watermark information budget beta",
+    "h1": "The denominator behind textGrain 90 percent detection: 47.26 percent after 20 percent deletion",
+    "summary": "The watermark lives in keyed sampling bias, not in the words. A three-token context ledger, BLAKE3 block mapping and a beta information budget decide what it survives and what it does not.",
+    "related": [("Content provenance and the limits of AI watermarks", "blog/ai-crypto-joint-statement-migration-2026/"), ("Observability gates for agent behavior", "blog/neuralese-agent-observability-2026/"), ("Third-party script hijacks and supply chain checks", "blog/optimizely-third-party-script-hijack-2026/")],
+    "body": """<p>Ninety percent and 47.26 percent are separated by the delete key.</p>
+
+<p>In a December 2026 expanded study, OpenAI reported roughly 90 percent textGrain detection on unedited watermarked GPT-5.4 output. Randomly deleting 20 percent of words dropped that to 47.26 percent; Google DeepMind's SynthID-Text scored 43.45 percent and TextSeal 38.78 percent in the same test. Replacing about 6 percent of words with synonyms left textGrain at 80.37 percent (THE DECODER, 2026-12-10; OpenAI, textGrain: Entropy-Calibrated Watermarking for Language Model Text, December 2026). The code is Apache 2.0 on openai/textgrain. This system is worth opening up not because it is accurate, but because its failure modes expose the real structure of watermarking text.</p>
+
+<h2>textGrain writes no mark into the words; it biases token positions</h2>
+
+<p>The reference implementation is a single file with defaults of window=3, blocks=32, columns=64 and beta=0.36. For each generated token it derives two BLAKE3 streams from the key and the preceding three token IDs. One maps candidate IDs into 32 blocks using the low five bits of a partition word; the other produces 64 score columns per block from Gumbel-transformed uniforms. A transport plan then moves probability mass toward high-score columns, with the amount of information capped as a fraction of token entropy by beta. Sampling changes only the distribution. No special character is ever inserted.</p>
+
+<p>Detection reverses this. Walk the token sequence and, whenever a full three-token context appears that has not been seen before, use the same key to find the current token's block, read column zero, transform it into an approximately Exp(1) value and accumulate. Under the null the sum follows a Gamma distribution; the tail probability is the p-value, and a value below alpha, 0.05 in the example, means watermarked. The detector consumes token IDs, not natural-language strings. That detail causes more deployment failures than the algorithm does.</p>
+
+<h2>Why textGrain breaks on deletion and on synonym swaps for different reasons</h2>
+
+<p>Deletion and substitution attack different stages, and the percentage of edited text tells you nothing about which one you triggered.</p>
+
+<p>Delete one token and you destroy the ledger entry for the next three positions: their context window is no longer complete, so the detector skips them. On a 160-token sequence generated with the official implementation, a clean sample scored 157 eligible positions; after randomly deleting 20 percent, it scored 119, a 24 percent drop.</p>
+
+<p>Synonym substitution barely changes the count: token positions remain, contexts are still new, and scored stays at 157. But the substituted ID lands in a different BLAKE3 block, so its own score changes, and as a member of the context it also changes the derived keys for the next three positions. Same scored count, collapsing p-value. Under the weak beta=0.05 setting, clean text gave p=4.01e-15 while a 6 percent substitution gave p=6.42e-09, roughly six orders of magnitude weaker.</p>
+
+<p>So evaluating watermark robustness by edit percentage is misleading. One attack removes ledger entries; the other corrupts the values in them.</p>
+
+<h2>beta is a knob, not a switch</h2>
+
+<p>The paper stresses a continuous trade-off between sampling constraint, output quality and detection power. The reference implementation calls the knob beta. Same sequence, same key, only beta changes:</p>
+
+<pre><code>import random
+import textgrain as tg
+
+KEY = bytes([0x11]) * 32
+LAYOUT = tg.Layout()
+VOCAB = 512
+PROBS = {t: 1.0 / ((t % 64) + 1) ** 0.7 for t in range(VOCAB)}
+
+
+def generate(rng, beta):
+    history = tg.History(LAYOUT)
+    out = []
+    for _ in range(160):
+        step = tg.embed(PROBS, history, KEY, beta=beta)
+        support = [t for t, p in step.probabilities.items() if p > 0]
+        out.append(rng.choices(support, weights=[step.probabilities[t] for t in support], k=1)[0])
+        history.accept(out[-1])
+    return out
+
+
+def show(label, tokens, beta):
+    d = tg.detect(tokens, KEY, LAYOUT, 0.05)
+    print("beta=%.2f %-6s scored=%3d  p=%.3g  alpha_hit=%s" % (
+        beta, label, d.scored, d.p_value if d.p_value is not None else float("nan"), d.detected))
+
+
+for beta in (0.36, 0.15, 0.05):
+    rng = random.Random(20261210)
+    tokens = generate(rng, beta)
+    deleted = [t for t in tokens if rng.random() &gt;= 0.20]
+    synonym = [t ^ 1 if rng.random() &lt; 0.06 else t for t in tokens]
+    show("clean", tokens, beta)
+    show("del20", deleted, beta)
+    show("syn6", synonym, beta)</code></pre>
+
+<p>To run it: <code>pip install blake3</code>, download <code>textgrain.py</code> from the repository into the same directory, save the code above as <code>probe.py</code>, then run <code>python probe.py</code>. Local output:</p>
+
+<pre><code>beta=0.36 clean  scored=157  p=3.59e-82  alpha_hit=True
+beta=0.36 del20  scored=119  p=2.21e-26  alpha_hit=True
+beta=0.36 syn6   scored=157  p=4.72e-55  alpha_hit=True
+beta=0.15 clean  scored=157  p=7.17e-48  alpha_hit=True
+beta=0.15 del20  scored=119  p=2.41e-15  alpha_hit=True
+beta=0.15 syn6   scored=157  p=2.86e-36  alpha_hit=True
+beta=0.05 clean  scored=157  p=4.01e-15  alpha_hit=True
+beta=0.05 del20  scored=119  p=3.22e-06  alpha_hit=True
+beta=0.05 syn6   scored=157  p=6.42e-09  alpha_hit=True</code></pre>
+
+<p>Moving beta from 0.36 to 0.05 costs 67 orders of magnitude in clean-text p-value, and the ranking of the two edits flips: deletion hurts more under a strong watermark, substitution hurts more under a weak one. This is a mechanism demo on a synthetic distribution, not a reproduction of the official 90 percent and 47.26 percent figures. Vocabulary, entropy, text length and test protocol all differ, so do not read these numbers as product metrics.</p>
+
+<h2>Treat 90 percent as a conditional, not a promise</h2>
+
+<ul>
+<li><strong>Name the denominator</strong>: 90 percent applies to unedited watermarked samples, not to all AI text. Paraphrasing, translation and summarization largely erase the signal.</li>
+<li><strong>alpha is a false-positive budget</strong>: 0.05 allows one false alarm per twenty unrelated texts on average. Tightening it makes post-edit detection worse, not better.</li>
+<li><strong>Cross-system comparison needs care</strong>: detectors such as Pangram report accuracy under different protocols; random deletion and human rewriting are different attacks (THE DECODER makes the same point on 2026-12-10).</li>
+<li><strong>Keep the key and the token IDs</strong>: detection depends on the generation key, layout parameters and original ID sequence. Exporting plain text and trying to detect later cannot work.</li>
+<li><strong>Compliance scope is limited</strong>: OpenAI currently mandates watermarking only in the EU, and API users elsewhere can opt in. Assuming a global default is a mistake.</li>
+</ul>
+
+<p>The best a watermark can deliver is a low-false-positive provenance signal, not a verdict that a piece of text was authored by AI. Before wiring one into a product, price alpha, retention and token-ID storage together, then decide whether that 90 percent is worth depending on.</p>""",
+}
+,
 "harness-tax-agent-efficiency-2026": {
     "slug": "harness-tax-agent-efficiency-2026",
     "category": "tooling",
