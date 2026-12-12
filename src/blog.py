@@ -50,6 +50,259 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "hdcp-2x-firmware-key-leak-2026",
+    "category": "security",
+    "date": "2026-12-12",
+    "updated": "2026-12-12",
+    "tags": ["HDCP 2.x", "固件安全", "DRM 与密钥管理", "TEE 侧信道"],
+    "title": "从 814 份固件挖出 HDCP 2.x 私钥：当 DRM 根密钥躺在公开下载页 | DevTools 博客",
+    "description": "2026-12-10 Binary Ninja 研究员 Xusheng Li 披露：814 份公开显示器固件、303 款型号、31 个品牌中 leaked 出 12 套 HDCP 2.x 接收端身份与匹配的 RSA-1024 私钥。本文拆开 HDCP 2.x 的证书认证链、Ks XOR LC128 内容密钥推导，以及用 OnePlus 7 Pro 的 dxhdcp2 TEE VerifyFile 命令做逐字节 oracle 恢复全局常量 LC128 的完整路径（CVE-2023-33107、5.5 小时拿 root、每字节至多 256 次探测），并解释为何 DCP 吊销列表至今为空、共享身份如何放大爆炸半径。附 stdlib oracle 复现脚本。素材：Binary Ninja 2026-12-10、Hacker News、The Context 2026-12-12。",
+    "keywords": "HDCP 2.x 私钥泄露, HDCP 固件密钥, 显示器固件泄露 RSA 私钥, DCP 接收端身份, Receiver ID 5 字节, 1024 位 RSA 证书, Ks XOR LC128, LC128 全局常量, dxhdcp2 TEE, VerifyFile oracle, CVE-2023-33107, OnePlus 7 Pro root, TEE 逐字节侧信道, HDCP 吊销列表为空, SRM system renewability message, 共享身份 爆炸半径, DRM 密钥分发缺陷, HDCP 1.x 主密钥 2010, Matthew Green HDCP 2.1, 固件安全清点, 1 million 违约金 DCP, ZCU104 FPGA 解密, 1080p 4K Netflix 解密, 每设备唯一密钥, AI 密码学 风险声明 2026, RSA-1024 退役",
+    "h1": "从 814 份固件里挖出 HDCP 2.x 私钥：当 DRM 的根密钥躺在公开下载页上",
+    "summary": "被攻破的不是 HDCP 2.x 的密码算法，而是它的密钥分发。12 套接收端身份连同私钥直接躺在 31 个品牌的公开固件里——而吊销机制从未真正启用过。",
+    "related": [("NSA 转向 256 位 ECC：一次证书曲线的清点", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("AI 密码学联合声明与迁移时间表", "blog/ai-crypto-joint-statement-migration-2026/"), ("Linux TCP 端口劫持 CVE 的快路径复盘", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/")],
+    "body": """<p>一句话结论：HDCP 2.x 的密码设计没有被破解，被破解的是它的密钥分发——12 套接收端身份和匹配的 RSA-1024 私钥直接躺在 31 个品牌、303 款显示器的公开固件下载页里，而 DCP 的吊销列表至今一条记录都没有。</p>
+
+<h2>起因：一个找 ACR 的 AI 代理，翻出了不该存在的私钥</h2>
+
+<p>2026-12-10，研究员 Xusheng Li 在 Binary Ninja 博客公开了这次调查。起点很偶然：智能电视普遍用 ACR（自动内容识别）上报观看内容，他想知道显示器是否也这么干，就让 AI 代理去翻固件。ACR 行为没找到，代理却在一份公开固件里发现了一张带有效 DCP 签名的 HDCP 2.x 接收端证书——以及和证书公钥匹配的私钥。</p>
+
+<p>这不是字符串误报。证书签名有效、私钥与公钥配对，意味着这是一套可用的 HDCP 身份。DCP 公开许可协议写明，成员违反保密义务的材料违约赔偿是 <strong>100 万美元</strong>。他把搜索扩到"尽可能穷尽"：最终收集了 <strong>814 份不同的固件镜像</strong>，覆盖 <strong>31 个品牌、303 款型号</strong>，查出 <strong>12 套不同的接收端身份及其私钥</strong>。受影响品牌几乎囊括所有常见厂商：Samsung 71 款、LG 68 款、ASUS 27 款、Gigabyte/AORUS 18 款、KTC 15 款，HP 与 I-O DATA 各 13 款，一路排到 Acer、Dell、Alienware 等各 1 款。</p>
+
+<p>Hacker News 上这条（item 50846306）拿到 259 分、110 条评论，The Context 的 2026-12-12 简报把它列为当日安全板块重点。它赶上的正是"AI 会不会攻破现代密码"的讨论高峰，但这次的故事恰恰相反：不需要 AI 破解数学，AI 只是把公开固件翻得够快。</p>
+
+<h2>技术原理：HDCP 2.x 的信任链和那把额外异或的钥匙</h2>
+
+<p>HDCP 保护的是源端（比如 Mac）到接收端（显示器）之间的 HDMI 链路。接收端出示一张含 <strong>1024 位 RSA 公钥</strong>的证书，并持有对应私钥；证书里还有一个 <strong>5 字节 Receiver ID</strong>。认证与密钥交换完成后，双方得到同一个 128 位<strong>会话密钥 Ks</strong>，源端用加密后的视频在链路上传输，接收端解密显示。即使流媒体平台还叠了别的 DRM，这层链路加密照常发生。</p>
+
+<p>很多人以为 HDCP 早就被攻破了，其实那是 HDCP 1.x：主密钥 2010 年被公开，可以据此生成合法设备密钥。HDCP 2.x 用的是另一套设计；Matthew Green 2012 年分析过 2.1 的缺陷，DCP 随后把规范更新到 2.2，当前 HDMI 版本是 2.3，其密码设计至今看起来经受住了考验。</p>
+
+<p>关键细节在于，HDCP 2.x <strong>不直接把 Ks 当内容密码的 AES key</strong>。它先把 Ks 与一个全局共享的 128 位常量 <code>LC128</code> 异或，用 <code>Ks XOR LC128</code> 作为内容密钥。这意味着：光有接收端私钥能完成认证握手、拿到 Ks，但要想真正解密视频，还缺那个"藏在硬件里"的 LC128。</p>
+
+<h2>深度分析一：私钥为什么这么容易拿到</h2>
+
+<p>一部分私钥就挨着证书明文放在固件里。另一些多绕一步：比如 Sony INZONE M9 II 的更新里，私钥被封在一条加密的 MStar secure-store 记录中；代理解开一层压缩固件层，按格式标记定位到记录，然后<strong>在同一个公开镜像的另一处找到了解密所需的 AES 常量</strong>。密钥和开锁的钥匙放在一起——这是密钥管理里最经典的错误，只是这次发生在显示器固件而不是服务端配置里。</p>
+
+<p>这里有个容易被忽略的量级问题：12 套身份覆盖 303 款型号，平均一套身份对应约 25 款显示器。它们不是按品牌隔离的——同一身份可能同时出现在 LG 27UP850 和 Titan Army G27E8S 上，也可能跨 Samsung 与 Elo。这就是<strong>共享身份的爆炸半径</strong>：如果每台设备用各自独立的密钥，泄露一套只影响一台；当几十款产品复用一套身份，一次泄露就覆盖整片产品线，而吊销这一套身份会连带打断所有合法设备的认证。</p>
+
+<h2>深度分析二：从 TEE 里逐字节逼出 LC128</h2>
+
+<p>作者不满足于读握手，想做一个能用泄露身份真正解密 HDMI 视频的接收端。LC128 成了拦路虎：AI 代理在显示器固件里翻了很久也没找到，还给出了解释——这个值很可能烧在密码硬件里。这个判断没错，但它只看了线缆的一端。<strong>发送端也必须知道 LC128</strong>。</p>
+
+<p>代理转向源端固件清点，盯上一台 OnePlus 7 Pro（GM1915，2022 年 4 月的 Android 11 构建）：其中一个叫 <code>dxhdcp2</code> 的 TEE 应用的代码明显加载了 LC128 并与会话密钥异或。他买了一台二手机器。麻烦接踵而至：TEE 应用会检测 root 状态并拒绝运行，而 TEE 安全世界内存又不能直接 dump。代理改造了一个 n-day——<strong>CVE-2023-33107</strong> GPU 驱动漏洞——<strong>约 5.5 小时无人干预拿到 root</strong>，然后把设备恢复到锁定状态绕过 TEE 检测。</p>
+
+<p>真正的突破口是 <code>dxhdcp2</code> 里的 <code>VerifyFile</code> 命令。它的正常世界封装函数大致是：</p>
+
+<pre><code>uint32_t DxProvisioning_VerifyBufferAgainsSfsFile(
+    void *session, const char *filename,
+    const void *expected, uint32_t length);</code></pre>
+
+<p>受保护文件在 TEE 里的路径是 <code>/persist/data/dxhdcp2/dxhdcp2/lc128.dat</code>。这条命令读取调用者指定长度的字节，报告是否与传入缓冲区匹配——于是 <strong>length 就成了针对每个前缀的 oracle</strong>。先猜出第一个字节 b0，再固定 b0 猜第二个，如此逐字节推进到 16 字节：</p>
+
+<pre><code>VerifyFile(session, "lc128.dat", [guess0],          1)  -&gt; 0..255 试到匹配，记 b0
+VerifyFile(session, "lc128.dat", [b0, guess1],      2)  -&gt; 0..255 试到匹配，记 b1
+VerifyFile(session, "lc128.dat", [b0, b1, guess2],  3)  -&gt; 重复直到第 16 字节</code></pre>
+
+<p>每个位置最多 256 次猜测，16 个位置就是至多 4096 次探测，平均约 2048 次——相比暴力搜 2^128 次，这是天文数字级的下降。Luc128 到手后，作者在 AMD/Xilinx ZCU104 开发板上搭了一个接收端，成功解密了 1080p 视频和 4K Netflix 内容。我们用标准库复现这个 oracle 的计数逻辑（换成玩具 16 字节密钥，输出可复算）：</p>
+
+<pre><code># Simulate the byte-by-byte TEE oracle that recovers an HDCP LC128 constant.
+# Modeled on the VerifyFile command in the dxhdcp2 trustlet described by
+# Xusheng Li (Binary Ninja, 2026-12-10).
+import random
+
+class Oracle:
+    def __init__(self, secret):
+        self.secret = bytes(secret)
+        self.calls = 0
+
+    def verify_prefix(self, guess):
+        self.calls += 1
+        return bytes(guess) == self.secret[:len(guess)]
+
+def recover(secret, alphabet=range(256), verbose=False):
+    oracle = Oracle(secret)
+    found = bytearray()
+    for _ in range(len(secret)):
+        for candidate in alphabet:
+            trial = bytes(found) + bytes([candidate])
+            if oracle.verify_prefix(trial):
+                found.append(candidate)
+                if verbose:
+                    print("byte %2d = 0x%02x after %4d probes" %
+                          (len(found) - 1, candidate, oracle.calls))
+                break
+    return bytes(found), oracle.calls
+
+random.seed(20261210)
+secret = bytes(random.randrange(256) for _ in range(16))
+recovered, calls = recover(secret)
+print("secret      :", secret.hex())
+print("recovered   :", recovered.hex())
+print("match       :", recovered == secret)
+print("probes used :", calls)
+print("worst case  :", 16 * 256, "= 16 bytes x 256")
+print("average     :", 16 * 128, "= 16 bytes x 128")
+print("brute force : 2^128 =", 2 ** 128)
+print("speedup     : ~10^%d fewer probes" %
+      round(len(str(2 ** 128)) - len(str(16 * 256))))
+ks = bytes(random.randrange(256) for _ in range(16))
+aes_key = bytes(a ^ b for a, b in zip(ks, recovered))
+print("Ks          :", ks.hex())
+print("Ks^LC128    :", aes_key.hex())
+assert bytes(a ^ b for a, b in zip(aes_key, recovered)) == ks</code></pre>
+
+<pre><code>secret      : 9af7f07f4bd59e9137b94254e61d207d
+recovered   : 9af7f07f4bd59e9137b94254e61d207d
+match       : True
+probes used : 2181
+worst case  : 4096 = 16 bytes x 256
+average     : 2048 = 16 bytes x 128
+brute force : 2^128 = 340282366920938463463374607431768211456
+speedup     : ~10^35 fewer probes
+Ks          : ef36acc4f303c6c5a4db8ed3a5ce11b3
+Ks^LC128    : 75c15cbbb8d658549362cc8743d331ce</code></pre>
+
+<p>注意这段是玩具模型，说明 oracle 的探测计数与 Ks XOR LC128 推导，不是对官方 12 套真实密钥的复现；真实攻击要过 TEE、驱动漏洞和硬件边界。</p>
+
+<h2>深度分析三：吊销机制为什么形同虚设</h2>
+
+<p>HDCP 规范本来就有应对方案：DCP 可以把失陷的接收端身份放进吊销列表，源端在认证时检查。作者查了 DCP 发布的 HDCP 2.x 吊销消息，<strong>里面一条接收端 ID 都没有</strong>，看起来这套机制从未被使用过。即便明天更新列表，分发也是另一道难题：吊销名单（SRM，system renewability message）随内容传播，但嵌入式或很少升级的源端可能长期收不到新 SRM，而 HDCP 实现往往深埋在固件或硬件里——不像浏览器和操作系统那样能一键更新。</p>
+
+<p>再叠加共享身份的规模问题：如果每台设备有自己的密钥，泄露不影响整个产品线；但要做并运营这种规模的安全配置要花钱和工程投入，对低价显示器尤其困难。作者判断，这类事故迟早会推动 HDCP 3.x 重新设计，解决共享密钥和已部署设备难以吊销的问题；而到 2026 年 12 月，<strong>继续用 RSA-1024 也早该结束了</strong>，尤其是在各种"AI 密码学末日"讨论喧嚣的当下。顺带厘清：这次事件跟那些传言无关，它是一次实打实的密钥管理事故。</p>
+
+<h2>开发者落地清单</h2>
+
+<ul>
+<li><strong>别把 DRM 当数据保密的替代品。</strong>HDCP 保护的是链路，密钥一旦随固件分发就不再可信；敏感内容的授权要落在可撤销、可独立轮换的服务端凭证上。</li>
+<li><strong>清点固件里的密钥材料。</strong>用熵值扫描和证书格式标记，检查发布包里是否含有私钥、AES 常量、secure-store 记录；密钥与解密常量不能出现在同一个镜像里。</li>
+<li><strong>核算共享密钥的爆炸半径。</strong>为每个 SKU 建模"一套身份覆盖多少设备"；优先考虑每设备唯一密钥，哪怕只做 per-model 隔离也比全产品线共用一套强。</li>
+<li><strong>审计 TEE 接口的 oracle 面。</strong>凡是"比对前缀 / 长度可控 / 返回是否匹配"的命令，都要当成潜在逐字节 oracle；加上速率限制、尝试次数上限与篡改检测。</li>
+<li><strong>把可撤销性当一等公民。</strong>设计身份体系时先回答"泄露一套多久能全网失效"；吊销名单要能主动推送，而不是搭内容顺风车。</li>
+<li><strong>淘汰 RSA-1024。</strong>新系统至少 RSA-2048 或转 Ed25519/ECDSA P-256；老设备排迁移时间表。</li>
+</ul>
+
+<h2>小结</h2>
+
+<table>
+<tr><th>维度</th><th>事实</th><th>对开发者的含义</th></tr>
+<tr><td>算法强度</td><td>HDCP 2.x 密码设计未被破解</td><td>别把锅甩给数学，问题在密钥管理</td></tr>
+<tr><td>泄露规模</td><td>814 镜像 / 303 型号 / 31 品牌 / 12 身份</td><td>共享身份放大爆炸半径</td></tr>
+<tr><td>LC128 恢复</td><td>TEE oracle 逐字节，至多 4096 次探测</td><td>可控长度的"比对"接口就是 oracle</td></tr>
+<tr><td>吊销现状</td><td>DCP 列表为空，SRM 分发困难</td><td>可撤销性必须在设计期解决</td></tr>
+<tr><td>密钥长度</td><td>RSA-1024</td><td>2026 年应至少 2048 位</td></tr>
+</table>
+
+<p><strong>素材来源与日期：</strong>Xusheng Li, "Breaking HDCP 2.x — Part 1: Keys in the Firmware", Binary Ninja, 2026-12-10；Hacker News item 50846306（2026-12-11）；The Context, AI Frontier Daily Briefing, 2026-12-12；机器之心、量子位 2026-12-11~12 相关 AI 密码学讨论。本文的 5.5 小时 root、4096 次探测、303 型号等数字均引自上述一手报道；玩具脚本仅复现计数逻辑。</p>""",
+},
+{
+    "slug": "vllm-sleep-3mib-colocated-rl-2026",
+    "category": "ai",
+    "date": "2026-12-12",
+    "updated": "2026-12-12",
+    "tags": ["vLLM", "共置强化学习", "显存优化", "CUDA Checkpoint"],
+    "title": "vLLM 休眠把整块 GPU 还给训练器：16,730 MiB 到 3 MiB 的账本 | DevTools 博客",
+    "description": "2026-12-07 vLLM 官方博客联合 NVIDIA、阿里云披露：在 DeepSeek-V4.1-Flash、DP4EP4、单台 GB300（驱动 610）上，共置 RL 的场景里把休眠引擎在最忙 GPU 上的残留显存从 16,730 MiB 压到 3 MiB。本文拆开四步释放路径（API server 不建 CUDA context、cudaHostAlloc 备份、图池释放、NCCL 挂起、每 worker 的 CUDA checkpoint、128 MiB UVM 残留），并用 46B 训练吞吐表算清真实收益：micro-batch 1 变 2 只值 6.38%，继续深挖不到 1%；唤醒 4 到 7 秒对比重启 214 秒起步。附 stdlib 账本复算脚本。素材：vLLM 官方博客 2026-12-07、arex-research、ai-branch、知微。",
+    "keywords": "vLLM sleep 休眠, 共置强化学习 colocated RL, 休眠残留显存 3 MiB, 16730 MiB, DeepSeek-V4.1-Flash, DP4EP4 GB300, driver 610, level-1 sleep, level-2 sleep, CUDA context 释放, cudaHostAlloc 权重备份, CUDA graph pool release, NCCL communicator suspend, CUDACheckpointExecutor, 128 MiB UVM 残留, UVM page fault, NUMA binding, pinned staging, micro-batch 吞吐, 46B FSDP2 8192 序列, wake 4 到 7 秒, restart 135 到 175 秒, graph recapture 118, 80 GiB 权重备份, 每 GPU 显存账本, RL 训练推理共置, 显存释放与吞吐错位",
+    "h1": "vLLM 休眠把整块 GPU 还给训练器：16,730 MiB 到 3 MiB 的账本",
+    "summary": "99.98% 的显存被收回，训练吞吐却只涨了 6.38%。真正的收益点在 micro-batch 从 1 变 2，而不是最后那 16 GiB——这是共置 RL 里最容易被误读的一组数字。",
+    "related": [("MFlashKV：把 KV cache 搬到 SSD 的成本账", "blog/mflashkv-ssd-kv-cache-2026/"), ("单张 4090 跑 748B：显存天花板反解", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("SGLang 冷预填充 3.54 倍的分段优化", "blog/sglang-prefill-354x-2026/")],
+    "body": """<p>一句话结论：把休眠推理引擎的残留显存从 16,730 MiB 降到 3 MiB，收回来的是 99.98% 的显存；但同机训练器的吞吐只涨了 6.38%，而且这 6.38% 几乎全部来自 micro-batch 从 1 变成 2，不是来自最后那 16 GiB。看清这个错位，才知道该不该为自己的集群追这个补丁。</p>
+
+<h2>背景：共置 RL 里，休眠引擎占的每一字节都是训练器丢掉的字节</h2>
+
+<p>2026-12-07，vLLM 项目官方博客《vLLM Sleep Now Gives the Trainer the Whole GPU, Leaving Just 3 MiB》上线，由 vLLM 与 NVIDIA、阿里云合作完成。场景是<strong>共置强化学习（colocated RL）</strong>：推理引擎 vLLM 负责生成 rollout，训练器负责更新权重，两者共用同一批 GPU。vLLM 在两次 rollout 之间休眠，而它休眠时留在卡上的显存，训练器一点都用不了。</p>
+
+<p>被测配置是 DeepSeek-V4.1-Flash，DP4EP4，一台 GB300 节点（驱动实测 610.43.02），gsm8k 1,319 题。所谓 <strong>level-1 sleep</strong>，指 vLLM 把权重备份到主机内存、丢弃 KV cache；level 2 连权重也丢，唤醒时由训练器送回来。问题在于，即便在 level-1，nightly 版本休眠后最忙的那张卡仍占着 <strong>16,730 MiB（约 16.3 GiB）</strong>——这就是训练器拿不到的部分。Hacker News、国内的 arex-research、ai-branch、知微当日都做了转述，但要理解数字背后的取舍，得回到官方博客本身。</p>
+
+<h2>技术原理：显存不是一层，是四层</h2>
+
+<p>16.3 GiB 不是一个"关掉引擎"就能消失的数字。它叠了好几层，每层要用不同手段拆：</p>
+
+<ul>
+<li><strong>第一层：vLLM 自己持有的资源。</strong>API server 不该创建 CUDA context（vllm#67756）；主机端权重备份改用锁定页的 <code>cudaHostAlloc</code>（vllm#72037）；释放 CUDA graph pool（vllm#59909）；NCCL communicator 挂起（<code>--enable-nccl-comm-suspend</code>，vllm#64186）。做完这些，最忙卡降到 <strong>4,887 MiB</strong>，其中 3,410 MiB 是原先只压在 GPU0 上的 CUDA context。</li>
+<li><strong>第二层：worker 残留的 GPU 内存。</strong>剩下的 context、图执行体和驱动状态，只能靠 CUDA 驱动的<strong>进程检查点</strong>搬走：把 worker 剩余显存拷到主机，唤醒时放回<strong>原地址</strong>，这样已捕获的 CUDA graph 仍然有效。难点是检查点不能包含指向别的进程、别的 GPU 或网卡的内存——做法是在检查点前释放这些链接但保留地址，恢复后再重建，从而保住 custom all-reduce 和 NVLS。这一步之后 <code>nvidia-smi</code> 显示 <strong>3 MiB</strong>（实测约 2.5 MiB，是 UVM 为 GPU 保留的状态）。</li>
+<li><strong>第三层：128 MiB 的 UVM 残留。</strong>部分卡上会冒出 125 到 129 MiB。机制很绕：在 Grace 上 GPU 通过 CPU 的页表读主机内存，NUMA balancing 或 reclaim aging 改写了页表项，GPU 撞上刚变化的项就 fault，UVM 驱动把它当可分页内存 fault，一次拿走 <strong>64 × 2 MiB = 128 MiB</strong>，且保持到进程退出。每个 worker 启动期间约发生 7,700 次这样的 pageable fault。对策是 pinned staging（vllm#67899）、NUMA 策略绑定（vllm#67900），必要时加载 <code>nvidia_uvm uvm_disable_sam_migration=1</code>。</li>
+<li><strong>第四层：把它做成默认。</strong>上面这些并非都在主线：截至博客发布，main 上已合入的是 API server 不建 context、cudaHostAlloc 备份、图池释放、NCCL suspend 和单节点 TP 的 CUDACheckpointExecutor；锁定备份（vllm#72093）、锁定 worker 内存（vllm#67898）、pinned staging、NUMA 绑定仍 open；DP+EP、跨节点 IB/RoCE、MNNVL、NVLS、custom all-reduce 要靠作者的 fork（aoshen02/vllm）和尚未合入的 NCCL PR。博客原话：main 今天能跑的是"single-node TP、无专家并行、driver 610"。</li>
+</ul>
+
+<h2>深度分析：99.98% 的显存，只换来 6.38% 的吞吐</h2>
+
+<p>这是整篇报告最该被读懂的地方。作者在同一组四卡上训练一个 46B 稠密模型（Qwen3 架构，64 层，hidden size 6,144），FSDP2，序列长度 8,192：</p>
+
+<table>
+<tr><th>vLLM 休眠占用（每卡）</th><th>Micro-batch</th><th>吞吐（tokens/s/GPU）</th></tr>
+<tr><td>16.3 GiB（nightly）</td><td>1</td><td>3,041</td></tr>
+<tr><td>12.6 GiB（Step 1 一部分）</td><td>2</td><td>3,235</td></tr>
+<tr><td>4.8 GiB（Step 1 之后）</td><td>2</td><td>3,236</td></tr>
+<tr><td>3–129 MiB（Step 2 之后）</td><td>2</td><td>3,257</td></tr>
+</table>
+
+<p>读法很清楚：micro-batch 2 只有在休眠占用降到 12.6 GiB 或更低时才放得下，从 1 变 2 值 <strong>6.38%</strong>；之后再从 12.6 GiB 一路清到 3 MiB，吞吐只从 3,235 到 3,257，<strong>不到 1%</strong>。换句话说，追 3 MiB 的工程复杂度（进程检查点、NUMA、驱动参数）换来的边际收益，远小于先让 micro-batch 翻倍。我们用标准库把这笔账复算一遍（不依赖任何 GPU）：</p>
+
+<pre><code>steps = [("nightly, level 1", 16730), ("+ Step 1 fixes", 4887),
+         ("+ Step 2 checkpoint", 3), ("+ Step 3 worst stray GPU", 129)]
+for name, mib in steps:
+    print("%-26s %6d MiB = %.3f GiB" % (name, mib, mib / 1024.0))
+base, final = steps[0][1], 3
+print("reclaimed  : %d MiB (%.1f GiB)" % (base - final, (base - final) / 1024.0))
+print("reclaimed pct: %.3f%%" % (100.0 * (base - final) / base))
+rows = [("16.3 GiB", 1, 3041), ("12.6 GiB", 2, 3235),
+        ("4.8 GiB", 2, 3236), ("3-129 MiB", 2, 3257)]
+for mem, mb, tps in rows:
+    print("%-10s mb=%d %5d tok/s" % (mem, mb, tps))
+print("gain mb1-&gt;2: %.2f%%" % ((3235 - 3041) / 3041.0 * 100))
+print("gain deeper: %.2f%%" % ((3257 - 3235) / 3235.0 * 100))
+print("restart lower bound: %d s" % (135 + 79))
+print("wake vs restart: %.1fx" % ((135 + 79) / 7.0))
+print("host backup 4 GPUs: %.0f GiB" % (80 * 4))</code></pre>
+
+<pre><code>nightly, level 1            16730 MiB = 16.338 GiB
++ Step 1 fixes               4887 MiB = 4.772 GiB
++ Step 2 checkpoint             3 MiB = 0.003 GiB
++ Step 3 worst stray GPU      129 MiB = 0.126 GiB
+reclaimed  : 16727 MiB (16.3 GiB)
+reclaimed pct: 99.982%
+16.3 GiB   mb=1  3041 tok/s
+12.6 GiB   mb=2  3235 tok/s
+4.8 GiB    mb=2  3236 tok/s
+3-129 MiB  mb=2  3257 tok/s
+gain mb1-&gt;2: 6.38%
+gain deeper: 0.68%
+restart lower bound: 214 s
+wake vs restart: 30.6x
+host backup 4 GPUs: 320 GiB</code></pre>
+
+<h2>另一笔账：唤醒比重启便宜一个数量级</h2>
+
+<p>既然深度释放的吞吐收益有限，那 3 MiB 的价值在哪？在<strong>唤醒速度</strong>。重启一次要重新加载权重 135 到 175 秒，再重捕 118 个 CUDA graph 花 79 到 118 秒（每卡约 9 GiB 图显存），下限就是 214 秒。而 checkpoint 保留了计算图：首个周期之后 sleep 约 3 到 6 秒、wake 约 4 到 7 秒，最坏情况也比重启快约 30 倍。首轮慢一些——分配并锁定 86 GB（80 GiB）主机备份让首次 sleep 多花 5 到 12 秒，首次 wake 在部分表里到 17.1 秒。</p>
+
+<p>代价同样要写清：这套方案把内存压力挪到了主机。权重备份每卡 80 GiB，四卡就是 <strong>320 GiB</strong> 主机内存；DeepSeek-V4.1 的 Engram 状态还在 <code>/dev/shm</code> 里占 94 GiB。低主机内存压力的节点上 NUMA 策略能把残留降到 0/88 卡，重压节点上即便 strict binding 仍有 3/40 卡残留。别把它当成"免费拿回显存"。</p>
+
+<h2>开发者落地清单</h2>
+
+<ul>
+<li><strong>先量 micro-batch 能不能 +1，再决定要不要追 3 MiB。</strong>把休眠占用压到能放下更大 micro-batch 的阈值（本例 12.6 GiB）是 6% 量级的收益；再往下是 1% 量级。</li>
+<li><strong>核对你的配置在主线覆盖矩阵里吗。</strong>当前 main 只保证 single-node TP、driver 610、无专家并行、关 custom all-reduce；DP+EP、跨节点、MNNVL、NVLS 都要 fork 加 NCCL 补丁，别把博客数字当成开箱即得。</li>
+<li><strong>把唤醒时间当 SLO 测。</strong>分别记录首轮和稳态的 sleep/wake；稳态 wake 应落在 4 到 7 秒，超了多半是主机内存压力或 NUMA 没绑好。</li>
+<li><strong>给主机内存留账。</strong>每卡 80 GiB 权重备份加上 offload 状态，四卡轻松超过 320 GiB；上 swap 或 memlock 限制会让锁定页失败，Docker 需要 <code>--ulimit memlock=-1</code>。</li>
+<li><strong>128 MiB 残留看驱动。</strong>driver 580 从不出现残留，610 会；重压场景可试 <code>uvm_disable_sam_migration=1</code>（需重载模块），并核对 gsm8k 与耗时没被影响。</li>
+<li><strong>精度回归不能省。</strong>官方每档都跑了 gsm8k（约 0.90 上下浮动），接入 checkpoint 后要自己验一遍权重同步的一致性。</li>
+</ul>
+
+<h2>小结</h2>
+
+<table>
+<tr><th>维度</th><th>数字</th><th>解读</th></tr>
+<tr><td>显存回收</td><td>16,730 → 3 MiB，99.982%</td><td>训练器拿回整卡</td></tr>
+<tr><td>吞吐收益</td><td>3,041 → 3,257（+7.1%）</td><td>6.38% 来自 micro-batch 翻倍，余下不到 1%</td></tr>
+<tr><td>唤醒时延</td><td>稳态 4–7 s vs 重启 214 s 起</td><td>快约 30 倍，价值主要在这里</td></tr>
+<tr><td>主机成本</td><td>80 GiB/卡备份 + 94 GiB /dev/shm</td><td>显存压力转成内存压力</td></tr>
+<tr><td>可用范围</td><td>main 仅 single-node TP / driver 610</td><td>复杂拓扑仍需 fork 与 NCCL PR</td></tr>
+</table>
+
+<p><strong>素材来源与日期：</strong>vLLM 官方博客《vLLM Sleep Now Gives the Trainer the Whole GPU, Leaving Just 3 MiB》，2026-12-07（作者与 NVIDIA、阿里云合作）；arex-research 2026-12-08 报道；ai-branch《vLLM 披露 3 MiB 休眠占用》2026-12-08；知微 daily 2026-12-08；Hacker News 同题讨论。文中所有显存、吞吐、时延数字均出自上述来源；账本脚本只用标准库复算其算术关系，未做独立实测。</p>""",
+},
+{
     "slug": "search-smuggling-agent-research-2026",
     "category": "ai",
     "date": "2026-12-11",

@@ -6,6 +6,259 @@
 """
 
 ARTICLES_EN = {
+"hdcp-2x-firmware-key-leak-2026": {
+    "slug": "hdcp-2x-firmware-key-leak-2026",
+    "category": "security",
+    "date": "2026-12-12",
+    "updated": "2026-12-12",
+    "tags": ["HDCP 2.x", "Firmware Security", "DRM and Key Management", "TEE Side Channel"],
+    "title": "HDCP 2.x Private Keys Dug Out of 814 Firmware Images: When DRM Roots Sit on a Public Download Page | DevTools Blog",
+    "description": "On 2026-12-10 Binary Ninja researcher Xusheng Li disclosed that 814 public monitor firmware images, spanning 303 models from 31 brands, leaked 12 HDCP 2.x receiver identities together with matching RSA-1024 private keys. This post unpacks the HDCP 2.x certificate authentication chain, the Ks XOR LC128 content-key derivation, and the full path to recovering the global constant LC128 through the VerifyFile command in a OnePlus 7 Pro dxhdcp2 trustlet used as a byte-by-byte oracle (CVE-2023-33107, 5.5 hours to root, at most 256 probes per byte). It also explains why the DCP revocation list is still empty and how shared identities amplify the blast radius. Includes a standard-library oracle reproduction. Sources: Binary Ninja 2026-12-10, Hacker News, The Context 2026-12-12.",
+    "keywords": "HDCP 2.x private key leak, HDCP firmware key, monitor firmware RSA private key leak, DCP receiver identity, 5 byte Receiver ID, 1024 bit RSA certificate, Ks XOR LC128, LC128 global constant, dxhdcp2 TEE, VerifyFile oracle, CVE-2023-33107, OnePlus 7 Pro root, TEE byte by byte side channel, HDCP revocation list empty, SRM system renewability message, shared identity blast radius, DRM key distribution flaw, HDCP 1.x master key 2010, Matthew Green HDCP 2.1, firmware security inventory, DCP one million penalty, ZCU104 FPGA decryption, 1080p 4K Netflix decryption, per device unique key, AI cryptography risk statement 2026, RSA-1024 retirement",
+    "h1": "HDCP 2.x private keys dug out of 814 firmware images: when DRM roots sit on a public download page",
+    "summary": "It is not the HDCP 2.x cipher that was broken. It is the key distribution. Twelve receiver identities and their private keys sit in the public firmware of 31 brands, and the revocation mechanism has never actually been used.",
+    "related": [("NSA moves to 256-bit ECC: a certificate curve inventory", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("The AI cryptography joint statement and migration timeline", "blog/ai-crypto-joint-statement-migration-2026/"), ("The Linux TCP port hijack CVE, a fast-path postmortem", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/")],
+    "body": """<p>Bottom line: the HDCP 2.x cryptographic design was not broken. Its key distribution was. Twelve receiver identities and their matching RSA-1024 private keys sit in the public firmware downloads of 31 brands across 303 models, and the DCP revocation list does not contain a single entry.</p>
+
+<h2>How it started: an AI agent looking for ACR found a private key</h2>
+
+<p>On 2026-12-10 researcher Xusheng Li published the investigation on the Binary Ninja blog. The starting point was accidental. Smart TVs widely use ACR (automatic content recognition) to report what is on screen, so he wondered whether monitors do the same and asked an AI agent to inspect some firmware. It found no ACR behavior. Instead it surfaced a valid HDCP 2.x receiver certificate in a public firmware image, together with the private key matching its public key.</p>
+
+<p>This was not a false positive. The certificate signature was valid and the key paired with the public key, which meant a working HDCP identity. The public DCP license agreement specifies <strong>one million US dollars</strong> in liquidated damages for a material breach of confidentiality. He widened the search to be exhaustive, ending up with <strong>814 distinct firmware images</strong> covering <strong>31 brands and 303 models</strong>, and found <strong>12 distinct receiver identities and their private keys</strong>. Affected vendors include almost every familiar name: Samsung 71 models, LG 68, ASUS 27, Gigabyte/AORUS 18, KTC 15, HP and I-O DATA 13 each, down to Acer, Dell and Alienware at one each.</p>
+
+<p>The Hacker News thread (item 50846306) drew 259 points and 110 comments, and The Context briefing for 2026-12-12 listed it as a security highlight. It landed right in the middle of the debate about whether AI will break modern cryptography, but this story is the opposite: no mathematics had to be defeated, the AI simply searched public firmware thoroughly enough.</p>
+
+<h2>How it works: the trust chain and the extra XOR key</h2>
+
+<p>HDCP protects the HDMI link between a source such as a Mac and a receiver such as a monitor. The receiver presents a certificate containing a <strong>1024-bit RSA public key</strong> and holds the corresponding private key. The certificate also carries a <strong>5-byte Receiver ID</strong>. After authentication and key exchange, both sides share a 128-bit <strong>session key Ks</strong>, and the source sends encrypted video which the receiver decrypts for display. Even when a streaming service layers on other DRM, this link encryption still applies.</p>
+
+<p>People often assume HDCP was broken long ago, but that was HDCP 1.x: its master key was published in 2010, allowing valid device keys to be generated. HDCP 2.x uses a different design. Matthew Green analyzed flaws in 2.1 in 2012, DCP updated the specification to 2.2 in response, and the current HDMI revision is 2.3, whose cryptography appears to have held up.</p>
+
+<p>The crucial detail is that HDCP 2.x <strong>does not use Ks directly as the AES content key</strong>. It first XORs Ks with a globally shared 128-bit constant called <code>LC128</code>, and uses <code>Ks XOR LC128</code> as the content key. So having the receiver private key gets you through authentication and gives you Ks, but to actually decrypt video you still need that constant which is supposed to be baked into hardware.</p>
+
+<h2>Analysis one: why the private keys were so easy to get</h2>
+
+<p>Some private keys sat next to their certificates in plaintext. Others took one more step. In a Sony INZONE M9 II update, for example, the key was inside an encrypted MStar secure-store record. The agent unpacked a compressed firmware layer, located the record by its format marker, and found the AES constant needed to decrypt it elsewhere in the same public image. The key and the key that opens it shipped together, the oldest mistake in key management, only this time in monitor firmware rather than a server config.</p>
+
+<p>There is an easy to miss scale issue. Twelve identities cover 303 models, so one identity maps to roughly 25 displays on average. They are not isolated by brand: the same identity can appear on an LG 27UP850 and a Titan Army G27E8S, or span Samsung and Elo. That is the <strong>blast radius of a shared identity</strong>. If every device had its own key, one leak would affect one device. When dozens of products reuse one identity, a single leak covers entire product lines, and revoking that identity breaks authentication for every legitimate device too.</p>
+
+<h2>Analysis two: squeezing LC128 out of the TEE, byte by byte</h2>
+
+<p>The author was not satisfied with reading handshakes and wanted a receiver that could actually decrypt HDMI video using a leaked identity. LC128 was the roadblock. The agent searched monitor firmware at length without finding it, and even offered a plausible explanation that the value was likely fused into crypto hardware. That was correct, but it only looked at one end of the cable. <strong>The sender must know LC128 too.</strong></p>
+
+<p>The agent turned to source-device firmware and found a promising OnePlus 7 Pro (GM1915, an April 2022 Android 11 build), where a TEE application named <code>dxhdcp2</code> visibly loaded LC128 and XORed it with the session key. He bought a used device. Problems piled up: the TEE application detects root and refuses to run, and secure-world memory cannot simply be dumped. The agent adapted an n-day, <strong>CVE-2023-33107</strong> in the GPU driver, and got root in <strong>about 5.5 hours with no intervention</strong>, then restored the locked state to get past the TEE check.</p>
+
+<p>The real breakthrough was the <code>VerifyFile</code> command in <code>dxhdcp2</code>, whose normal-world wrapper looks roughly like this:</p>
+
+<pre><code>uint32_t DxProvisioning_VerifyBufferAgainsSfsFile(
+    void *session, const char *filename,
+    const void *expected, uint32_t length);</code></pre>
+
+<p>The protected file lives at <code>/persist/data/dxhdcp2/dxhdcp2/lc128.dat</code> inside the TEE. The command reads a caller-chosen number of bytes from that file and reports whether they match the supplied buffer, so <strong>length becomes an oracle for each prefix</strong>. Guess the first byte b0, then fix b0 and guess the second, and so on through 16 bytes:</p>
+
+<pre><code>VerifyFile(session, "lc128.dat", [guess0],          1)  -&gt; try 0..255 until match, record b0
+VerifyFile(session, "lc128.dat", [b0, guess1],      2)  -&gt; try 0..255 until match, record b1
+VerifyFile(session, "lc128.dat", [b0, b1, guess2],  3)  -&gt; repeat through byte 16</code></pre>
+
+<p>Each position takes at most 256 guesses, so 16 positions means at most 4096 probes, about 2048 on average, an astronomical reduction from brute-forcing 2^128. With LC128 in hand the author built a receiver on an AMD/Xilinx ZCU104 board and decrypted 1080p video and 4K Netflix content. We reproduce the counting logic with the standard library, on a toy 16-byte secret so the output is reproducible:</p>
+
+<pre><code># Simulate the byte-by-byte TEE oracle that recovers an HDCP LC128 constant.
+# Modeled on the VerifyFile command in the dxhdcp2 trustlet described by
+# Xusheng Li (Binary Ninja, 2026-12-10).
+import random
+
+class Oracle:
+    def __init__(self, secret):
+        self.secret = bytes(secret)
+        self.calls = 0
+
+    def verify_prefix(self, guess):
+        self.calls += 1
+        return bytes(guess) == self.secret[:len(guess)]
+
+def recover(secret, alphabet=range(256), verbose=False):
+    oracle = Oracle(secret)
+    found = bytearray()
+    for _ in range(len(secret)):
+        for candidate in alphabet:
+            trial = bytes(found) + bytes([candidate])
+            if oracle.verify_prefix(trial):
+                found.append(candidate)
+                if verbose:
+                    print("byte %2d = 0x%02x after %4d probes" %
+                          (len(found) - 1, candidate, oracle.calls))
+                break
+    return bytes(found), oracle.calls
+
+random.seed(20261210)
+secret = bytes(random.randrange(256) for _ in range(16))
+recovered, calls = recover(secret)
+print("secret      :", secret.hex())
+print("recovered   :", recovered.hex())
+print("match       :", recovered == secret)
+print("probes used :", calls)
+print("worst case  :", 16 * 256, "= 16 bytes x 256")
+print("average     :", 16 * 128, "= 16 bytes x 128")
+print("brute force : 2^128 =", 2 ** 128)
+print("speedup     : ~10^%d fewer probes" %
+      round(len(str(2 ** 128)) - len(str(16 * 256))))
+ks = bytes(random.randrange(256) for _ in range(16))
+aes_key = bytes(a ^ b for a, b in zip(ks, recovered))
+print("Ks          :", ks.hex())
+print("Ks^LC128    :", aes_key.hex())
+assert bytes(a ^ b for a, b in zip(aes_key, recovered)) == ks</code></pre>
+
+<pre><code>secret      : 9af7f07f4bd59e9137b94254e61d207d
+recovered   : 9af7f07f4bd59e9137b94254e61d207d
+match       : True
+probes used : 2181
+worst case  : 4096 = 16 bytes x 256
+average     : 2048 = 16 bytes x 128
+brute force : 2^128 = 340282366920938463463374607431768211456
+speedup     : ~10^35 fewer probes
+Ks          : ef36acc4f303c6c5a4db8ed3a5ce11b3
+Ks^LC128    : 75c15cbbb8d658549362cc8743d331ce</code></pre>
+
+<p>This is a toy model that illustrates the probe count and the Ks XOR LC128 derivation. It is not a reproduction of the official twelve real keys; the real attack also has to cross TEE, driver and hardware boundaries.</p>
+
+<h2>Analysis three: why revocation is effectively useless</h2>
+
+<p>HDCP has a mechanism for exactly this situation. DCP can put a compromised receiver identity on a revocation list which sources check during authentication. The author inspected DCP's published HDCP 2.x revocation message and it <strong>contained no receiver IDs at all</strong>, so the mechanism appears never to have been used. Even if the list were updated tomorrow, distribution is another problem. The signed list, a system renewability message or SRM, travels with content, but an embedded or rarely updated source may not receive a new SRM promptly, and the HDCP implementation often sits deep in firmware or hardware, unlike a browser or operating system that updates with one click.</p>
+
+<p>Add the scale problem of shared identities. If each device had its own key, a compromise would not affect the whole fleet, but building and operating secure provisioning at that scale costs money and engineering effort, which is hard for low-cost displays. The author expects failures like these to eventually push an HDCP 3.x redesign that addresses shared secrets and the difficulty of revoking deployed devices. As of December 2026 it is also past time to retire <strong>RSA-1024</strong>, especially amid all the noise about AI cryptographic doom. To be precise, this incident has nothing to do with those rumors: it is a straightforward key-management failure.</p>
+
+<h2>Developer checklist</h2>
+
+<ul>
+<li><strong>Do not treat DRM as a substitute for data confidentiality.</strong> HDCP protects a link. Once a key ships in firmware it is no longer trustworthy. Put content authorization in server-side credentials that can be revoked and rotated independently.</li>
+<li><strong>Inventory key material in firmware.</strong> Scan release images by entropy and certificate format markers for private keys, AES constants and secure-store records. A key and its decryption constant must never be in the same image.</li>
+<li><strong>Model the blast radius of shared keys.</strong> For each SKU, record how many devices share one identity. Prefer per-device unique keys; even per-model isolation is stronger than one identity for an entire product line.</li>
+<li><strong>Audit TEE interfaces for oracle surface.</strong> Any command that compares a prefix, takes a caller-controlled length and returns a match signal is a potential byte-by-byte oracle. Add rate limits, attempt ceilings and tamper detection.</li>
+<li><strong>Treat revocability as a first-class requirement.</strong> When designing an identity system, answer how long it takes to invalidate one leaked key everywhere. Revocation lists must be pushed actively rather than riding along with content.</li>
+<li><strong>Retire RSA-1024.</strong> Use at least RSA-2048 or move to Ed25519/ECDSA P-256, and schedule a migration for legacy devices.</li>
+</ul>
+
+<h2>Summary</h2>
+
+<table>
+<tr><th>Dimension</th><th>Fact</th><th>Developer takeaway</th></tr>
+<tr><td>Algorithm strength</td><td>HDCP 2.x cryptography was not broken</td><td>Do not blame the math, this is key management</td></tr>
+<tr><td>Leak scale</td><td>814 images / 303 models / 31 brands / 12 identities</td><td>Shared identities amplify the blast radius</td></tr>
+<tr><td>LC128 recovery</td><td>TEE oracle byte by byte, at most 4096 probes</td><td>A length-controlled compare is an oracle</td></tr>
+<tr><td>Revocation state</td><td>DCP list empty, SRM distribution hard</td><td>Revocability must be solved at design time</td></tr>
+<tr><td>Key length</td><td>RSA-1024</td><td>At least 2048 bits in 2026</td></tr>
+</table>
+
+<p><strong>Sources and dates:</strong> Xusheng Li, "Breaking HDCP 2.x - Part 1: Keys in the Firmware", Binary Ninja, 2026-12-10; Hacker News item 50846306 (2026-12-11); The Context, AI Frontier Daily Briefing, 2026-12-12; related AI cryptography discussions on Jiqizhixin and Qbitai, 2026-12-11 to 12. Figures such as 5.5 hours to root, 4096 probes and 303 models come from those primary reports; the toy script only reproduces the counting logic.</p>""",
+},
+"vllm-sleep-3mib-colocated-rl-2026": {
+    "slug": "vllm-sleep-3mib-colocated-rl-2026",
+    "category": "ai",
+    "date": "2026-12-12",
+    "updated": "2026-12-12",
+    "tags": ["vLLM", "Colocated RL", "Memory Optimization", "CUDA Checkpoint"],
+    "title": "vLLM Sleep Gives the Whole GPU Back: The Ledger from 16,730 MiB to 3 MiB | DevTools Blog",
+    "description": "On 2026-12-07 the vLLM official blog, with NVIDIA and Alibaba Cloud, disclosed that in colocated RL on DeepSeek-V4.1-Flash, DP4EP4, a single GB300 node (driver 610), the sleeping engine's residual memory on the busiest GPU was cut from 16,730 MiB to 3 MiB. This post unpacks the four-step release path (no CUDA context in API servers, cudaHostAlloc backups, graph pool release, NCCL suspend, per-worker CUDA checkpoint, the 128 MiB UVM residue) and uses the 46B training throughput table to settle the real payoff: micro-batch 1 to 2 is worth 6.38 percent, going deeper is worth under 1 percent, and wake takes 4 to 7 seconds versus 214 seconds for a restart. Includes a standard-library ledger recomputation. Sources: vLLM official blog 2026-12-07, arex-research, ai-branch, zhidaily.",
+    "keywords": "vLLM sleep, colocated RL, 3 MiB residual memory, 16730 MiB, DeepSeek-V4.1-Flash, DP4EP4 GB300, driver 610, level-1 sleep, level-2 sleep, CUDA context release, cudaHostAlloc weight backup, CUDA graph pool release, NCCL communicator suspend, CUDACheckpointExecutor, 128 MiB UVM residue, UVM page fault, NUMA binding, pinned staging, micro-batch throughput, 46B FSDP2 8192 sequence, wake 4 to 7 seconds, restart 135 to 175 seconds, graph recapture 118, 80 GiB weight backup, per GPU memory ledger, RL training inference colocation, memory release versus throughput mismatch",
+    "h1": "vLLM sleep gives the whole GPU back: the ledger from 16,730 MiB to 3 MiB",
+    "summary": "99.98 percent of the memory came back, but training throughput rose only 6.38 percent. The real gain is micro-batch going from 1 to 2, not the last 16 GiB. That mismatch is the most misread set of numbers in colocated RL.",
+    "related": [("MFlashKV: the cost ledger for moving a KV cache to SSD", "blog/mflashkv-ssd-kv-cache-2026/"), ("748B on one 4090: inverting the memory ceiling", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("SGLang cold prefill at 3.54x through segmented optimization", "blog/sglang-prefill-354x-2026/")],
+    "body": """<p>Bottom line: cutting the sleeping inference engine's residual memory from 16,730 MiB to 3 MiB reclaims 99.98 percent of the memory, but same-box trainer throughput rises only 6.38 percent, and almost all of that comes from micro-batch going from 1 to 2 rather than from the final 16 GiB. Understanding this mismatch tells you whether the patch is worth chasing for your own cluster.</p>
+
+<h2>Background: in colocated RL, every byte the sleeping engine holds is a byte the trainer loses</h2>
+
+<p>On 2026-12-07 the vLLM project posted "vLLM Sleep Now Gives the Trainer the Whole GPU, Leaving Just 3 MiB", a collaboration with NVIDIA and Alibaba Cloud. The setting is <strong>colocated reinforcement learning</strong>: vLLM generates rollouts and the trainer updates weights, sharing the same GPUs. vLLM sleeps between rollouts, and every byte it holds while asleep is memory the trainer cannot use.</p>
+
+<p>The tested setup is DeepSeek-V4.1-Flash, DP4EP4, one GB300 node (driver 610.43.02), gsm8k with 1,319 questions. <strong>Level-1 sleep</strong> means vLLM backs up weights to host memory and drops the KV cache; level 2 also drops the weights, which the trainer sends back on wake. The problem is that even at level 1, the nightly build still leaves <strong>16,730 MiB (about 16.3 GiB)</strong> on the busiest GPU while asleep, which is exactly what the trainer cannot use. Hacker News and Chinese outlets including arex-research, ai-branch and Zhidaily all covered it the same day, but to understand the tradeoffs behind the numbers you have to go back to the official post.</p>
+
+<h2>How it works: memory is not one layer, it is four</h2>
+
+<p>The 16.3 GiB is not a number that disappears when you switch the engine off. It stacks several layers, each removed by a different mechanism.</p>
+
+<ul>
+<li><strong>Layer one: resources vLLM itself holds.</strong> The API server should not create a CUDA context (vllm#67756); host-side weight backups use locked-page <code>cudaHostAlloc</code> (vllm#72037); release the CUDA graph pool (vllm#59909); suspend the NCCL communicator (<code>--enable-nccl-comm-suspend</code>, vllm#64186). After this the busiest GPU drops to <strong>4,887 MiB</strong>, of which 3,410 MiB was a CUDA context that used to sit only on GPU0.</li>
+<li><strong>Layer two: residual GPU memory in workers.</strong> What remains, context, graph executables and driver state, can only be moved by a CUDA driver <strong>process checkpoint</strong>: copy the worker's leftover GPU memory to the host and put it back at the <strong>same address</strong> on wake, so already-captured CUDA graphs stay valid. The hard part is that a checkpoint must not include memory pointing at other processes, GPUs or network adapters. The approach releases those links before checkpointing while preserving addresses, then rebuilds them on restore, which keeps custom all-reduce and NVLS working. After this step <code>nvidia-smi</code> shows <strong>3 MiB</strong>, actually about 2.5 MiB of UVM-reserved GPU state.</li>
+<li><strong>Layer three: the 128 MiB UVM residue.</strong> Some GPUs show an extra 125 to 129 MiB. The mechanism is subtle. On Grace, the GPU reads host memory through the CPU page tables. NUMA balancing or reclaim aging changes a page table entry, the GPU faults on the freshly changed entry, the UVM driver treats it as a pageable-memory fault and grabs <strong>64 x 2 MiB = 128 MiB</strong> at once, which stays until the process exits. Roughly 7,700 such pageable faults happen per worker at startup. Fixes are pinned staging (vllm#67899), a NUMA policy binding (vllm#67900), and if needed <code>nvidia_uvm uvm_disable_sam_migration=1</code>.</li>
+<li><strong>Layer four: making it the default.</strong> Not all of the above is on main. As of the post, main has the API-server context fix, cudaHostAlloc backups, graph pool release, NCCL suspend and the single-node TP CUDACheckpointExecutor. Locking backups (vllm#72093), locking worker memory (vllm#67898), pinned staging and NUMA binding are still open. DP+EP, cross-node IB/RoCE, MNNVL, NVLS and custom all-reduce need the author's fork (aoshen02/vllm) and unmerged NCCL PRs. The post says it plainly: what runs on main today is single-node TP, no expert parallelism, driver 610.</li>
+</ul>
+
+<h2>Analysis: 99.98 percent of memory for 6.38 percent throughput</h2>
+
+<p>This is the part of the report most worth reading carefully. On the same four GPUs the author trained a 46B dense model (Qwen3 architecture, 64 layers, hidden size 6,144) with FSDP2 and sequence length 8,192.</p>
+
+<table>
+<tr><th>vLLM asleep (per GPU)</th><th>Micro-batch</th><th>Throughput (tokens/s/GPU)</th></tr>
+<tr><td>16.3 GiB (nightly)</td><td>1</td><td>3,041</td></tr>
+<tr><td>12.6 GiB (part of Step 1)</td><td>2</td><td>3,235</td></tr>
+<tr><td>4.8 GiB (after Step 1)</td><td>2</td><td>3,236</td></tr>
+<tr><td>3-129 MiB (after Step 2)</td><td>2</td><td>3,257</td></tr>
+</table>
+
+<p>The reading is clear. Micro-batch 2 only fits once asleep usage is 12.6 GiB or less, and going from 1 to 2 is worth <strong>6.38 percent</strong>. Clearing all the way from 12.6 GiB down to 3 MiB moves throughput from 3,235 to 3,257, <strong>under 1 percent</strong>. In other words, the engineering complexity of chasing 3 MiB, process checkpoints, NUMA and driver flags, buys far less than first doubling the micro-batch. We recompute the ledger with the standard library, no GPU required.</p>
+
+<pre><code>steps = [("nightly, level 1", 16730), ("+ Step 1 fixes", 4887),
+         ("+ Step 2 checkpoint", 3), ("+ Step 3 worst stray GPU", 129)]
+for name, mib in steps:
+    print("%-26s %6d MiB = %.3f GiB" % (name, mib, mib / 1024.0))
+base, final = steps[0][1], 3
+print("reclaimed  : %d MiB (%.1f GiB)" % (base - final, (base - final) / 1024.0))
+print("reclaimed pct: %.3f%%" % (100.0 * (base - final) / base))
+rows = [("16.3 GiB", 1, 3041), ("12.6 GiB", 2, 3235),
+        ("4.8 GiB", 2, 3236), ("3-129 MiB", 2, 3257)]
+for mem, mb, tps in rows:
+    print("%-10s mb=%d %5d tok/s" % (mem, mb, tps))
+print("gain mb1-&gt;2: %.2f%%" % ((3235 - 3041) / 3041.0 * 100))
+print("gain deeper: %.2f%%" % ((3257 - 3235) / 3235.0 * 100))
+print("restart lower bound: %d s" % (135 + 79))
+print("wake vs restart: %.1fx" % ((135 + 79) / 7.0))
+print("host backup 4 GPUs: %.0f GiB" % (80 * 4))</code></pre>
+
+<pre><code>nightly, level 1            16730 MiB = 16.338 GiB
++ Step 1 fixes               4887 MiB = 4.772 GiB
++ Step 2 checkpoint             3 MiB = 0.003 GiB
++ Step 3 worst stray GPU      129 MiB = 0.126 GiB
+reclaimed  : 16727 MiB (16.3 GiB)
+reclaimed pct: 99.982%
+16.3 GiB   mb=1  3041 tok/s
+12.6 GiB   mb=2  3235 tok/s
+4.8 GiB    mb=2  3236 tok/s
+3-129 MiB  mb=2  3257 tok/s
+gain mb1-&gt;2: 6.38%
+gain deeper: 0.68%
+restart lower bound: 214 s
+wake vs restart: 30.6x
+host backup 4 GPUs: 320 GiB</code></pre>
+
+<h2>The other ledger: waking is an order of magnitude cheaper than restarting</h2>
+
+<p>If the deep release buys so little throughput, where does the value of 3 MiB lie? In <strong>wake latency</strong>. A restart reloads weights in 135 to 175 seconds, then recaptures 118 CUDA graphs in 79 to 118 seconds (about 9 GiB of graph memory per GPU), a lower bound of 214 seconds. A checkpoint keeps the captured graphs: after the first cycle, sleep is about 3 to 6 seconds and wake about 4 to 7 seconds, still roughly 30 times faster than a restart in the worst case. The first cycle is slower: allocating and locking 86 GB (80 GiB) of host backups adds 5 to 12 seconds to the first sleep, and the first wake reaches 17.1 seconds in some tables.</p>
+
+<p>The cost has to be stated too. The scheme moves memory pressure to the host. Weight backups are 80 GiB per GPU, so four GPUs need <strong>320 GiB</strong> of host memory, and DeepSeek-V4.1 Engram state takes another 94 GiB in <code>/dev/shm</code>. On low host-memory-pressure nodes a NUMA policy cut residue to 0/88 GPUs, but under heavy pressure even strict binding left 3/40 GPUs with residue. Do not treat this as getting memory back for free.</p>
+
+<h2>Developer checklist</h2>
+
+<ul>
+<li><strong>Measure whether micro-batch can go up by one before chasing 3 MiB.</strong> Getting asleep usage below the threshold that fits a bigger micro-batch (12.6 GiB here) is a 6 percent class gain; going further is a 1 percent class gain.</li>
+<li><strong>Check whether your topology is in the main coverage matrix.</strong> Main currently guarantees single-node TP, driver 610, no expert parallelism and custom all-reduce off. DP+EP, cross-node, MNNVL and NVLS need a fork plus NCCL patches. Do not read the blog numbers as out-of-the-box.</li>
+<li><strong>Measure wake time as an SLO.</strong> Record first-cycle and steady-state sleep/wake separately. Steady-state wake should land at 4 to 7 seconds; if it overruns, suspect host memory pressure or missing NUMA binding.</li>
+<li><strong>Budget host memory.</strong> At 80 GiB of weight backup per GPU plus offload state, four GPUs clear 320 GiB easily. Swap or memlock limits will break page locking, so Docker needs <code>--ulimit memlock=-1</code>.</li>
+<li><strong>For the 128 MiB residue, look at the driver.</strong> Driver 580 never shows it and driver 610 does. Under heavy pressure try <code>uvm_disable_sam_migration=1</code> (module reload required) and verify gsm8k and timing were not affected.</li>
+<li><strong>Do not skip the accuracy regression.</strong> The official post ran gsm8k at every step (around 0.90 with variation). After adopting checkpointing, validate weight-sync consistency yourself.</li>
+</ul>
+
+<h2>Summary</h2>
+
+<table>
+<tr><th>Dimension</th><th>Number</th><th>Reading</th></tr>
+<tr><td>Memory reclaimed</td><td>16,730 to 3 MiB, 99.982%</td><td>The trainer gets the whole GPU</td></tr>
+<tr><td>Throughput gain</td><td>3,041 to 3,257 (+7.1%)</td><td>6.38% from micro-batch doubling, under 1% beyond</td></tr>
+<tr><td>Wake latency</td><td>steady 4-7 s vs 214 s restart</td><td>About 30x faster, the real value</td></tr>
+<tr><td>Host cost</td><td>80 GiB/GPU backup + 94 GiB /dev/shm</td><td>GPU pressure becomes memory pressure</td></tr>
+<tr><td>Availability</td><td>main only single-node TP / driver 610</td><td>Complex topologies still need fork and NCCL PRs</td></tr>
+</table>
+
+<p><strong>Sources and dates:</strong> vLLM official blog, "vLLM Sleep Now Gives the Trainer the Whole GPU, Leaving Just 3 MiB", 2026-12-07, authored with NVIDIA and Alibaba Cloud; arex-research 2026-12-08 report; ai-branch "vLLM reveals 3 MiB sleep footprint" 2026-12-08; Zhidaily 2026-12-08; Hacker News discussion on the same topic. All memory, throughput and latency figures come from those sources; the ledger script only recomputes their arithmetic with the standard library and is not an independent benchmark.</p>""",
+},
 "search-smuggling-agent-research-2026": {
     "slug": "search-smuggling-agent-research-2026",
     "category": "ai",
