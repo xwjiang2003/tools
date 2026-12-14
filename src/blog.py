@@ -50,6 +50,129 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "huggingface-hub-windows-zero-byte-snapshots-2026",
+    "category": "tooling",
+    "date": "2026-12-14",
+    "updated": "2026-12-14",
+    "tags": ["Hugging Face", "Windows", "模型缓存", "符号链接"],
+    "title": "Windows 不开开发者模式：huggingface_hub 的 0 字节快照从哪来，怎么查、怎么绕 | DevTools 博客",
+    "description": "Windows 上不开开发者模式时，huggingface_hub 的缓存没有符号链接可用，快照要从 blobs 目录 shutil.move 过来；而 _create_symlink 的第一行是 os.remove(dst)，搬运一旦中断，快照就留成 0 字节，hf_hub_download 下次却仍然直接返回它。本文贴出 0.36.2 上抓到的 debug 日志、file_download.py 里三处关键位置、一个只读缓存审计脚本，以及用 0.30.x 预灌缓存的绕法，并说清哪些情况下这套办法没用。",
+    "keywords": "huggingface_hub, 0 字节快照, 模型缓存损坏, HF_HUB_CACHE, 符号链接, Windows Developer Mode, invalid load key, UnpicklingError, hf_hub_download, shutil.move, os.remove, 模型加载失败, 缓存审计, preseed, hf-mirror, 本地大模型, 离线部署, 缓存审计脚本, huggingface cache symlink windows, zero byte snapshot fix, huggingface_hub 0.36.2, Windows symlink permission, SeCreateSymbolicLinkPrivilege, how to check huggingface cache, preseed hf cache",
+    "h1": "Windows 不开开发者模式：huggingface_hub 的 0 字节快照从哪来，怎么查、怎么绕",
+    "summary": "模型加载报 invalid load key，指向的文件却是 0 字节——这不是下载失败，是快照被一次中断的搬运留在了原地，而下载函数只检查路径在不在。",
+    "related": [("748B 在一张 4090 上：468GB 带宽账", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("Harness 税：同一模型差 57% token", "blog/harness-tax-agent-efficiency-2026/"), ("把 agent harness 砍到只剩一个 shell", "blog/freehand-minimal-agent-harness-2026/")],
+    "body": """<p><strong>先说结论：</strong>Windows 上不开开发者模式，<code>huggingface_hub</code> 的缓存用不了符号链接，快照文件得从 <code>blobs</code> 目录搬过来。搬一次失败，快照就留在 0 字节；而 <code>hf_hub_download</code> 只检查路径在不在，不检查大小，下次直接把空文件交给你。模型加载报 <code>invalid load key</code>、<code>UnpicklingError</code>，或者加载出一个权重全是 0 的模型，先怀疑这里。</p>
+
+<h2>缓存是两层，第二层本来只是个指针</h2>
+
+<p>HF 的缓存目录（默认 <code>~/.cache/huggingface/hub</code>，Windows 上一般在 <code>C:/Users/&lt;你&gt;/.cache/huggingface/hub</code>）里，每个仓库对应两个目录：</p>
+
+<ul><li><code>blobs/</code>：文件内容本体，文件名是 etag 的 sha256。</li><li><code>snapshots/&lt;commit&gt;/</code>：按仓库原本的文件结构摆放，每个文件指向 <code>blobs/</code> 里的那一份。</li></ul>
+
+<p>在 Linux、macOS，或者开了开发者模式的 Windows 上，第二层是符号链接——几 KB 的目录就能挂住几百 GB 权重，同一份内容被多个仓库引用也不重复占盘。</p>
+
+<p>没有这个权限时，第二层是复制出来的实体文件。磁盘占用翻倍，功能上没错，但代价是每一次「命中缓存」都得先做一次真实的文件复制或移动。问题就出在这个动作被写成了 move。</p>
+
+<h2>不开开发者模式时，我抓到的日志</h2>
+
+<p>这台机器是 Windows 11，<code>mt_venv</code> 里装的是 <code>huggingface_hub 0.36.2</code>，没开开发者模式。把 <code>HF_HOME</code> 指到一个空目录、<code>HF_HUB_VERBOSITY=debug</code>，下载 <code>bert-base-uncased</code> 的 <code>config.json</code>（570 字节），日志是这样的（路径分隔符按 Windows 输出原本是反斜杠，这里统一改写为正斜杠）：</p>
+
+<pre><code>Download complete. Moving file to .../blobs/45a2321a7ecfdaaf60a6c1fd7f5463994cc8907d
+Symlink not supported. Moving file from .../blobs/45a2321a7ecfdaaf60a6c1fd7f5463994cc8907d
+    to .../snapshots/86b5e0934494bd15c9632b12f734a8a67f723594/config.json</code></pre>
+
+<p>这一次的结果是对的：快照文件 570 字节，随后 <code>blobs</code> 目录空了——文件被整体搬走，不是复制。同一卷上的 move 走的是 <code>os.rename</code>，原子操作，不会留下半成品。</p>
+
+<p><strong>「0 字节」出现在这次搬运失败的那一次。</strong> 我没有在这台机器上稳定复现出失败（它需要特定条件，见最后一节），但路径和失败条件是确定的：目标先被删，再搬，任何一步断掉就留空。</p>
+
+<h2>源码里三处，解释了空文件怎么留下</h2>
+
+<p>三处都在 <code>huggingface_hub/file_download.py</code>（版本 0.36.2）。</p>
+
+<p><strong>第一处，<code>are_symlinks_supported()</code>（约第 89 行）。</strong> 它在缓存目录里建一个临时文件，真的试一次 <code>os.symlink</code>。失败就把结果记成 <code>False</code>、打一次警告（提示你去开开发者模式或以管理员身份运行 Python），此后整个进程生命周期都走回退路径。检测结果按目录缓存，一次失败，后面不再重试。</p>
+
+<p><strong>第二处，<code>_create_symlink()</code>（约第 669 行）。</strong> 它的第一行是 <code>os.remove(dst)</code>——先把目标文件删掉，然后才判断符号链接支不支持。不支持就走这一句：</p>
+
+<pre><code>shutil.move(abs_src, abs_dst, copy_function=_copy_no_matter_what)</code></pre>
+
+<p><strong>第三处，<code>_copy_no_matter_what()</code>（约第 1796 行）。</strong> 先试 <code>shutil.copy2</code>，抛 <code>OSError</code> 再退回 <code>shutil.copyfile</code>。而 <code>copy2</code> 的实现是先以写模式打开目标文件、再往里灌数据。</p>
+
+<p>把三处连起来读就清楚了：目标文件在搬运开始之前就已经被删了。<code>shutil.move</code> 会在这些时候失败——跨卷移动、<code>copy2</code> 复制权限或时间戳失败（SMB、网络盘上常见）、目标文件被实时防护扫描锁住、磁盘写满、进程被杀。失败时目标通常已经存在，并且是 0 字节。</p>
+
+<p>而缓存命中的判断只有一条：这个路径存不存在。存在就返回，不量大小，不核对 etag。</p>
+
+<p>于是就有了那个现场：<code>blobs</code> 里躺着完好的文件或者已经被搬走，<code>snapshots</code> 里的那份是 0 字节，下一次下载「秒完成」，模型加载直接炸在 <code>torch.load</code> 上。</p>
+
+<h2>自查：三条命令，一条不写盘</h2>
+
+<p>第一条，看你这台机器的符号链接到底支不支持：</p>
+
+<pre><code>python -c "import huggingface_hub as h; from huggingface_hub.file_download import are_symlinks_supported as s; print(h.__version__, s())"</code></pre>
+
+<p>输出 <code>0.36.2 False</code>，就是回退路径。这条只做一次临时探测，不动你的缓存。</p>
+
+<p>第二条，扫一遍缓存里有没有 0 字节快照。脚本在文末附录，只读，不改任何文件：</p>
+
+<pre><code>python hf_cache_audit.py D:/AIStudio/models/hf</code></pre>
+
+<p>有 0 字节文件时退出码是 1，可以直接挂进启动脚本或 CI，提前挡住「加载一个空模型」。</p>
+
+<p>第三条，想知道某次下载到底走了哪条路，开 debug 再下一次：</p>
+
+<pre><code>HF_HUB_VERBOSITY=debug python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('bert-base-uncased','config.json'))"</code></pre>
+
+<p>cmd 里用 <code>set HF_HUB_VERBOSITY=debug</code>，PowerShell 里用 <code>$env:HF_HUB_VERBOSITY="debug"</code>。看到 <code>Symlink not supported. Moving file</code> 这行，就说明你在回退路径上。</p>
+
+<h2>三种修法，只有两种真的修了</h2>
+
+<table><tr><th>做法</th><th>效果</th><th>代价</th></tr><tr><td>开开发者模式（设置 → 系统 → 开发者选项），或让 Python 以管理员身份运行</td><td><strong>真修</strong>。符号链接可用，缓存不再双倍占盘，回退路径根本不会被走到</td><td>系统级改动，需要重启；管理员运行会带来其他副作用</td></tr><tr><td>用一个写入行为已知正确的旧版本（0.30.x）预先下载，让 0.36.2 直接命中</td><td><strong>真修</strong>。不动系统、不动主环境</td><td>多一个 venv；脚本里要留断言防止误用主环境跑</td></tr><tr><td>只设 <code>HF_HUB_DISABLE_SYMLINKS_WARNING=1</code></td><td><strong>什么也没修</strong>，只是把「建议开开发者模式」那条警告关掉</td><td>最容易被误当成修好的一种</td></tr></table>
+
+<p>第三条要单独点名：这个环境变量名字里带 <code>DISABLE_SYMLINKS</code>，但它只关警告。0.36.2 的 <code>constants.py</code> 里对应的常量是 <code>HF_HUB_DISABLE_SYMLINKS_WARNING</code>，注释写的是「Disable warning on machines that do not support symlinks」——没有任何一行代码因为设了它而改变回退行为。设完之后日志变干净了，问题一点没少。</p>
+
+<h2>预灌那招具体怎么做</h2>
+
+<p>思路是把「下载」和「写指针」这两步，挪到一个写入行为已知正确的实现里做，让出问题的版本只做读取。建一个只装旧版本的 venv，指向同一个 <code>HF_HOME</code>：</p>
+
+<pre><code>python -m pip install "huggingface_hub==0.30.2"
+python -c "import huggingface_hub; print(huggingface_hub.__version__)"</code></pre>
+
+<p>然后下载目标仓库的全部文件，下载完逐个量大小，0 字节当场报出来。国内直连不通时换端点：</p>
+
+<pre><code>HF_ENDPOINT=https://hf-mirror.com HF_HUB_ENABLE_HF_TRANSFER=0 python preseed_hf_cache.py &lt;repo_id&gt; *.safetensors *.json</code></pre>
+
+<p>做完之后，原来的环境调 <code>hf_hub_download</code> 时先看到快照路径存在，直接返回，不触发回退，也就不给「搬运失败」留机会。这套做法的价值不在版本号，而在于——出错的那一步根本不执行。</p>
+
+<h2>什么时候这套办法不管用</h2>
+
+<ul><li><strong>Smart App Control 拦未签名 DLL 时</strong>，症状看着一样（模型或扩展加载失败），根因完全不同：那是代码完整性策略在拦可执行文件，不是缓存的问题。换缓存版本没用，得换 DLL 来源或做签名。</li><li><strong>下载到 <code>local_dir</code></strong> 不走这套符号链接逻辑。0.36.2 的 <code>constants.py</code> 里 <code>HF_HUB_LOCAL_DIR_AUTO_SYMLINK_THRESHOLD</code> 上面直接标着 <code>UNUSED</code>，注释是「本地目录不再使用符号链接」。同一个场景，排查方向要换。</li><li><strong>只读盘和网络盘</strong>上，符号链接即使系统支持，也可能跨卷失败，每次都退化成复制。这会慢，但不一定会坏。慢和坏要分开判断，别一看到慢就去删缓存。</li><li><strong>真正损坏的权重文件</strong>不会因为换版本变好。审计脚本只回答「空不空」，不回答「对不对」——完整性要另外核对哈希。</li></ul>
+
+<p>最后一句话：缓存系统的隐含前提是「写进去的就是对的」。这个坑说明，在 Windows 没有符号链接权限时，这个前提是有条件的——写入是两次系统调用，中间断了不会有人回来复查。既然下载函数不查，那就在自己的启动脚本里查一遍，二十行代码的事。</p>
+
+<h2>附录：缓存审计脚本</h2>
+
+<pre><code>import glob, os, sys
+
+root = sys.argv[1] if len(sys.argv) &gt; 1 else os.path.join(os.path.expanduser('~'), '.cache', 'huggingface')
+hub = os.path.join(root, 'hub') if os.path.isdir(os.path.join(root, 'hub')) else root
+total = zero = 0
+bad = []
+for p in glob.glob(os.path.join(hub, 'models--*', 'snapshots', '**', '*'), recursive=True):
+    if not os.path.isfile(p):
+        continue
+    total += 1
+    if os.path.getsize(p) == 0:
+        zero += 1
+        bad.append(p)
+
+print('cache:', hub)
+print('snapshots: %d files, %d at 0 bytes' % (total, zero))
+for p in bad[:40]:
+    print('  0 ', os.path.relpath(p, hub))
+sys.exit(1 if zero else 0)</code></pre>
+
+<p>整份脚本比这多几行（会顺带统计 blobs 总量、超过 40 条会截断），逻辑一样。挂到启动脚本里，退出码非 0 就让程序先停下，比让它在 <code>torch.load</code> 里报一堆看不懂的错要好。</p>"""
+},
+{
     "slug": "liveworldbench-realtime-agent-2026",
     "category": "ai",
     "date": "2026-12-13",

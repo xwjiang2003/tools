@@ -6,6 +6,129 @@
 """
 
 ARTICLES_EN = {
+"huggingface-hub-windows-zero-byte-snapshots-2026": {
+    "slug": "huggingface-hub-windows-zero-byte-snapshots-2026",
+    "category": "tooling",
+    "date": "2026-12-14",
+    "updated": "2026-12-14",
+    "tags": ["Hugging Face", "Windows", "Model Cache", "Symlinks"],
+    "title": "huggingface_hub on Windows Without Developer Mode: Where 0-Byte Snapshots Come From | DevTools Blog",
+    "description": "On Windows without Developer Mode, the huggingface_hub cache has no symlinks, so every snapshot file is a real shutil.move out of blobs. The first line of _create_symlink is os.remove(dst), and hf_hub_download only checks whether the path exists. One interrupted move leaves a 0-byte snapshot that every later download happily returns. This post shows the debug log captured on 0.36.2, the three places in file_download.py that matter, a read-only cache audit script, and the pre-seed workaround that keeps the broken step from ever running.",
+    "keywords": "huggingface_hub, zero byte snapshot, huggingface cache corrupted, HF_HUB_CACHE, symlink support windows, Developer Mode, invalid load key, UnpicklingError, hf_hub_download, shutil.move, os.remove, model fails to load, cache audit, preseed hf cache, hf-mirror, local LLM offline, huggingface cache symlink windows, how to check huggingface cache, huggingface_hub 0.36.2, Windows symlink permission, SeCreateSymbolicLinkPrivilege, pre-seed huggingface cache, fix zero byte model file",
+    "h1": "huggingface_hub on Windows without Developer Mode: where 0-byte snapshots come from",
+    "summary": "torch.load reports an invalid load key and points at a file of 0 bytes. The download did not fail. An interrupted move left the snapshot empty, and the download function only checks whether the path exists.",
+    "related": [("748B on one RTX 4090: the 468GB bandwidth bill", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("The harness tax: 57% token gap on one model", "blog/harness-tax-agent-efficiency-2026/"), ("An agent harness cut down to one shell", "blog/freehand-minimal-agent-harness-2026/")],
+    "body": """<p><strong>Short version:</strong> on Windows without Developer Mode, the <code>huggingface_hub</code> cache cannot use symlinks, so every snapshot file is a real move out of <code>blobs</code>. If that move dies halfway, the snapshot stays at 0 bytes, and <code>hf_hub_download</code> only checks whether the path exists. It will hand you the empty file again, instantly. If <code>torch.load</code> reports <code>invalid load key</code> or <code>UnpicklingError</code>, or a model loads with weights that are all zeros, look here first.</p>
+
+<h2>The cache has two layers, and the second one is just a pointer</h2>
+
+<p>Under the cache directory (default <code>~/.cache/huggingface/hub</code>, on Windows usually <code>C:/Users/&lt;you&gt;/.cache/huggingface/hub</code>), each repo owns two directories:</p>
+
+<ul><li><code>blobs/</code>: the actual bytes, named after the sha256 of the etag.</li><li><code>snapshots/&lt;commit&gt;/</code>: the repo's own file layout, where each file points at its blob.</li></ul>
+
+<p>On Linux, macOS, or Windows with Developer Mode on, the second layer is a symlink. A few kilobytes of directory structure can hold hundreds of gigabytes of weights, and two repos sharing the same file do not double the disk usage.</p>
+
+<p>Without that privilege, the second layer is a real copy. Disk usage doubles, which is fine, but the cost is that every cache hit now performs an actual file copy or move. That is where this breaks: the copy is written as a move.</p>
+
+<h2>The log I captured with Developer Mode off</h2>
+
+<p>This machine runs Windows 11, has <code>huggingface_hub 0.36.2</code> in <code>mt_venv</code>, and Developer Mode is off. Point <code>HF_HOME</code> at an empty directory, set <code>HF_HUB_VERBOSITY=debug</code>, and download <code>bert-base-uncased</code>'s <code>config.json</code> (570 bytes):</p>
+
+<pre><code>Download complete. Moving file to .../blobs/45a2321a7ecfdaaf60a6c1fd7f5463994cc8907d
+Symlink not supported. Moving file from .../blobs/45a2321a7ecfdaaf60a6c1fd7f5463994cc8907d
+    to .../snapshots/86b5e0934494bd15c9632b12f734a8a67f723594/config.json</code></pre>
+
+<p>This run came out correct: the snapshot is 570 bytes and the <code>blobs</code> directory is then empty, because the file was moved rather than copied. A same-volume move goes through <code>os.rename</code>, which is atomic, so there is no half-written file.</p>
+
+<p><strong>The 0-byte case is the run where that move fails.</strong> I did not get a reliable failure on this machine, and it needs specific conditions (last section), but the path is not ambiguous: the destination is deleted first, then moved, and any break in between leaves it empty.</p>
+
+<h2>Three places in the source that explain the empty file</h2>
+
+<p>All three are in <code>huggingface_hub/file_download.py</code>, version 0.36.2.</p>
+
+<p><strong>One, <code>are_symlinks_supported()</code> (around line 89).</strong> It creates a temp file in the cache directory and actually tries <code>os.symlink</code> once. On failure it records <code>False</code>, warns once (the message tells you to enable Developer Mode or run Python as administrator), and every later call in that process takes the fallback. The result is cached per directory, so one failure is never retried.</p>
+
+<p><strong>Two, <code>_create_symlink()</code> (around line 669).</strong> Its first statement is <code>os.remove(dst)</code>. The destination is deleted before symlink support is even evaluated. If symlinks are unsupported, it runs this:</p>
+
+<pre><code>shutil.move(abs_src, abs_dst, copy_function=_copy_no_matter_what)</code></pre>
+
+<p><strong>Three, <code>_copy_no_matter_what()</code> (around line 1796).</strong> It tries <code>shutil.copy2</code>, and on <code>OSError</code> falls back to <code>shutil.copyfile</code>. <code>copy2</code> opens the destination for writing and then streams the data in.</p>
+
+<p>Read the three together and the failure mode is obvious. The destination is gone before the move starts. <code>shutil.move</code> fails when the source and destination are on different volumes, when <code>copy2</code> cannot copy permissions or timestamps (common on SMB and network drives), when real-time protection has the destination locked, when the disk fills, or when the process is killed. In most of those cases the destination already exists, at 0 bytes.</p>
+
+<p>And the cache-hit check is exactly one thing: does this path exist. It does not measure the file and does not verify the etag.</p>
+
+<p>So you end up with a good blob (or none), a 0-byte snapshot, a download that "completes instantly" next time, and <code>torch.load</code> blowing up on a model that is technically present.</p>
+
+<h2>Check it yourself: three commands, one of them writes nothing</h2>
+
+<p>First, does this machine support symlinks at all:</p>
+
+<pre><code>python -c "import huggingface_hub as h; from huggingface_hub.file_download import are_symlinks_supported as s; print(h.__version__, s())"</code></pre>
+
+<p>If that prints <code>0.36.2 False</code>, you are on the fallback path. The probe only touches a temp directory.</p>
+
+<p>Second, scan the cache for zero-byte snapshots. The script is in the appendix, and it only reads:</p>
+
+<pre><code>python hf_cache_audit.py D:/AIStudio/models/hf</code></pre>
+
+<p>It exits 1 when it finds one, so you can put it in a launcher or CI and stop before a model loads empty.</p>
+
+<p>Third, if you want to see which path a download took, run it with debug logging:</p>
+
+<pre><code>HF_HUB_VERBOSITY=debug python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('bert-base-uncased','config.json'))"</code></pre>
+
+<p>On cmd use <code>set HF_HUB_VERBOSITY=debug</code>; in PowerShell, <code>$env:HF_HUB_VERBOSITY="debug"</code>. The line <code>Symlink not supported. Moving file</code> means you are on the fallback.</p>
+
+<h2>Three fixes, and only two of them fix anything</h2>
+
+<table><tr><th>Approach</th><th>Effect</th><th>Cost</th></tr><tr><td>Enable Developer Mode (Settings, System, For developers), or run Python as administrator</td><td><strong>Real fix.</strong> Symlinks work, the cache stops doubling disk usage, and the fallback is never reached</td><td>System-level change and a reboot; running as admin has its own side effects</td></tr><tr><td>Pre-download with an older version whose write path is known good (0.30.x), then let 0.36.2 hit the cache</td><td><strong>Real fix.</strong> No system change, no change to the main environment</td><td>An extra venv, plus an assert in the script so it is never run by the wrong interpreter</td></tr><tr><td>Set only <code>HF_HUB_DISABLE_SYMLINKS_WARNING=1</code></td><td><strong>Fixes nothing.</strong> It silences the warning that told you to enable Developer Mode</td><td>The one most likely to be mistaken for a fix</td></tr></table>
+
+<p>That third row deserves its own note. The variable has <code>DISABLE_SYMLINKS</code> in the name, but all it controls is the warning. In 0.36.2's <code>constants.py</code> the constant is <code>HF_HUB_DISABLE_SYMLINKS_WARNING</code>, documented as "Disable warning on machines that do not support symlinks". No line of code changes the fallback because of it. Your logs get quieter and the problem stays exactly where it was.</p>
+
+<h2>How the pre-seed actually works</h2>
+
+<p>The idea is to move the download-and-write-pointer step into an implementation whose write path is known good, and let the problematic version do only reads. Create a venv with just the old version and point it at the same <code>HF_HOME</code>:</p>
+
+<pre><code>python -m pip install "huggingface_hub==0.30.2"
+python -c "import huggingface_hub; print(huggingface_hub.__version__)"</code></pre>
+
+<p>Then download every file in the target repo, measuring each one as it lands and reporting any 0-byte result on the spot. If direct access to the Hub does not work from your network, switch the endpoint:</p>
+
+<pre><code>HF_ENDPOINT=https://hf-mirror.com HF_HUB_ENABLE_HF_TRANSFER=0 python preseed_hf_cache.py &lt;repo_id&gt; *.safetensors *.json</code></pre>
+
+<p>After that, the original environment calls <code>hf_hub_download</code>, sees the snapshot path exists, returns immediately, never touches the fallback, and never gives the move a chance to fail. The value here is not the version number. It is that the fragile step does not run at all.</p>
+
+<h2>Where this approach stops helping</h2>
+
+<ul><li><strong>Smart App Control blocking unsigned DLLs</strong> looks identical from a distance (a model or an extension refuses to load) but has nothing to do with the cache. That is a code-integrity policy rejecting an executable. Changing cache versions will not help; you need a different DLL or a signature.</li><li><strong>Downloads to <code>local_dir</code></strong> do not use this symlink path at all. In 0.36.2, <code>HF_HUB_LOCAL_DIR_AUTO_SYMLINK_THRESHOLD</code> is marked <code>UNUSED</code> with the comment that local directories no longer use symlinks. Same symptom, different investigation.</li><li><strong>Read-only and network volumes</strong> can fail symlinks across volumes even when the OS supports them, so every hit degrades to a copy. That is slow, not necessarily corrupt. Keep slow and broken as separate diagnoses instead of deleting the cache the moment things feel sluggish.</li><li><strong>Genuinely damaged weights</strong> do not improve with a version swap. The audit script answers "is it empty", not "is it correct". Integrity is a separate hash check.</li></ul>
+
+<p>One closing note: a cache assumes that whatever was written is correct. On Windows without symlink privilege, that assumption has a gap, because the write is two syscalls and nothing comes back to verify the result. Since the download function will not check, check it in your launcher. It is about twenty lines.</p>
+
+<h2>Appendix: the cache audit script</h2>
+
+<pre><code>import glob, os, sys
+
+root = sys.argv[1] if len(sys.argv) &gt; 1 else os.path.join(os.path.expanduser('~'), '.cache', 'huggingface')
+hub = os.path.join(root, 'hub') if os.path.isdir(os.path.join(root, 'hub')) else root
+total = zero = 0
+bad = []
+for p in glob.glob(os.path.join(hub, 'models--*', 'snapshots', '**', '*'), recursive=True):
+    if not os.path.isfile(p):
+        continue
+    total += 1
+    if os.path.getsize(p) == 0:
+        zero += 1
+        bad.append(p)
+
+print('cache:', hub)
+print('snapshots: %d files, %d at 0 bytes' % (total, zero))
+for p in bad[:40]:
+    print('  0 ', os.path.relpath(p, hub))
+sys.exit(1 if zero else 0)</code></pre>
+
+<p>The full script adds a blob total and truncates past 40 hits; the logic is the same. Wire the exit code into your launcher and the program stops before <code>torch.load</code> can produce a stack trace nobody can read.</p>"""
+},
 "liveworldbench-realtime-agent-2026": {
     "slug": "liveworldbench-realtime-agent-2026",
     "category": "ai",
