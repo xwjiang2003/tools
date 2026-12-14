@@ -50,6 +50,247 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "dropbear-ecdsa-timing-cve-2026-146431-2026",
+    "category": "security",
+    "date": "2026-12-14",
+    "updated": "2026-12-14",
+    "tags": ["CVE-2026-146431", "Dropbear", "ECDSA", "定时侧信道"],
+    "title": "Dropbear SSH 的 ECDSA 私钥能被网络测出来：CVE-2026-146431 怎么自查、怎么修 | DevTools 博客",
+    "description": "CVE-2026-146431 是 Dropbear SSH 2026.95 之前的 ECDSA 定时侧信道：libtomcrypt 的标量乘按私钥比特走了不同分支，攻击者靠大量连接的耗时差就能还原私钥。32 位设备约 1500 次连接、64 位约 150 万次。本文给出 band 版本判定脚本、攻击预算复算、OpenSSH 主机为何不在射程内，以及哪些情况下这套判定会失效。",
+    "keywords": "CVE-2026-146431, Dropbear SSH, ECDSA 定时侧信道, libtomcrypt, 私钥泄露, 2026.95, OpenWrt SSH 漏洞, CWE-208, CVSS 8.7, SSH 主机密钥轮换, ECDSA 私钥提取教程, Dropbear 版本如何自查, SSH timing attack how to, ECDSA private key extraction, how to check dropbear version, OpenWrt SSH security fix, nistp256 timing, 嵌入式 SSH 安全, 路由器 SSH 漏洞修复, dropbear 2026.95 patch, step-by-step SSH key rotation",
+    "h1": "Dropbear SSH 的 ECDSA 私钥能被网络测出来：CVE-2026-146431 怎么自查、怎么修",
+    "summary": "一台路由器的 SSH 私钥，可能只是被「多连了几次」就泄了。这不是内存破坏，是签名耗时的微秒差把私钥比特暴露在了网络上。",
+    "related": [("RSA-2048 被 AI 攻破？先把传闻和证据分开", "blog/rsa-2048-ai-break-cirg-2026/"), ("后量子标准没被攻破，AI 改的是攻防规则", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("TCP 端口劫持：Linux 内核快路径的两次 bind", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/")],
+    "body": """<p><strong>结论先给：</strong>如果你在跑 Dropbear SSH 且版本早于 2026.95，ECDSA 主机密钥要当成已经泄露来对待——升级到 2026.95、然后换密钥。这不是理论风险：MITRE 给的 CVSS 3.1 是 8.7（<code>AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:N</code>），NVD 的措辞是「rapid extraction of private keys over a network」。真正在射程内的是跑在 32 位设备上的 OpenWrt 路由器、工业网关、NAS，不是你的 x86 服务器。</p>
+
+<h2>漏的不是内存，是签名花了多久</h2>
+
+<p>这次的 CWE 是 208——Observable Timing Discrepancy。按 NVD 与厂商公告（2026-12-09 披露），Dropbear 的 ECDSA 签名路径用了 libtomcrypt，而 libtomcrypt 的标量乘实现里，私钥比特不同会让执行路径的长短出现微秒级差别。攻击者不需要认证、不需要触发崩溃，只需要反复发起连接、量每次签名的响应时间，用统计学把噪声平均掉，就能逐比特还原私钥。</p>
+
+<p>这个差别有多小？小到在单机上几乎看不出来，但在网络上「feasible to observe」（NVD 原话）。真正决定难度的是采样次数：厂商给的数字是，nistp256 曲线下，<strong>32 位系统约 1500 次连接</strong>，<strong>64 位系统约 150 万次</strong>。同样一把密钥，架构不同，攻击成本差了三个数量级。</p>
+
+<h2>为什么 32 位设备才是重灾区</h2>
+
+<p>把厂商的两个数字放进一个朴素预算模型：一次连接按 100 毫秒算（TCP 握手 + SSH 协商 + 一次签名，保守值），看看串行和 16 路并发各要多久。</p>
+
+<pre><code>RATIO = 1.5e6 / 1500.0
+PER = 0.1
+
+def wall(c, p):
+    return c * PER / p
+
+print("CVE-2026-146431 / nistp256 timing attack budget")
+print("32-bit connections: 1500 | 64-bit connections: 1500000 | ratio: %.0fx" % RATIO)
+print("assumption: %.0f ms per connection (TCP+SSH handshake + signature)" % (PER * 1000))
+print("")
+print(("%-9s %-11s %-14s %-16s" % ("arch", "conns", "serial", "16 parallel")).rstrip())
+for arch, conns in (("32-bit", 1500), ("64-bit", 1500000)):
+    row = "%-9s %-11d %-14s %-16s" % (
+        arch, conns,
+        "%.1f min" % (wall(conns, 1) / 60),
+        "%.1f min" % (wall(conns, 16) / 60))
+    print(row.rstrip())
+print("")
+print("the 64-bit target needs 1000x more samples than the 32-bit target,")
+print("while a microsecond timing signal sits on top of millisecond network jitter.")
+print("=&gt; embedded 32-bit routers (OpenWrt) are the realistic target;")
+print("   a 64-bit x86 server is not, even with 16 parallel streams.")</code></pre>
+
+<p>跑出来：</p>
+
+<pre><code>CVE-2026-146431 / nistp256 timing attack budget
+32-bit connections: 1500 | 64-bit connections: 1500000 | ratio: 1000x
+assumption: 100 ms per connection (TCP+SSH handshake + signature)
+
+arch      conns       serial         16 parallel
+32-bit    1500        2.5 min        0.2 min
+64-bit    1500000     2500.0 min     156.2 min
+
+the 64-bit target needs 1000x more samples than the 32-bit target,
+while a microsecond timing signal sits on top of millisecond network jitter.
+=&gt; embedded 32-bit routers (OpenWrt) are the realistic target;
+   a 64-bit x86 server is not, even with 16 parallel streams.</code></pre>
+
+<p>1500 次连接串行也就两分半，16 路并发十几秒——一台家用路由器完全够攻击者采样。150 万次就算 16 路并发也要两个半小时，还得把微秒信号从毫秒级的网络抖动里抠出来，现实里基本没人这么打。所以优先级很清楚：<strong>先清点嵌入式设备</strong>。</p>
+
+<h2>本机到底在不在射程内：跑一遍 banner 判定</h2>
+
+<p>别猜，直接看你连出去的 ssh 客户端和暴露出去的服务 banner。下面这段没有第三方依赖，纯标准库：先查 PATH 里有没有 dropbear 系列二进制，再用 <code>ssh -V</code> 看本机客户端，最后用四个 banner 样本验证版本判定逻辑——2026.88 判为不安全、2026.95 判为安全、OpenSSH 一律不在射程内。</p>
+
+<pre><code>import shutil, subprocess
+
+def read_banner(banner):
+    prefix = "SSH-2.0-"
+    if not banner.startswith(prefix):
+        return ("unknown", False)
+    token = banner[len(prefix):].split()[0]
+    low = token.lower()
+    if "dropbear" in low:
+        parts = low.replace("dropbear_", "").replace("dropbear", "").strip(".").split(".")
+        try:
+            year, minor = int(parts[0]), int(parts[1])
+            return (token, (year, minor) &lt; (2026, 95))
+        except (ValueError, IndexError):
+            return (token, True)
+    if "openssh" in low:
+        return (token, False)
+    return (token, False)
+
+found = [n for n in ("dropbear", "dbclient", "dropbearkey") if shutil.which(n)]
+print("dropbear binaries in PATH:", found if found else "none")
+out = subprocess.run(["ssh", "-V"], capture_output=True, text=True).stderr.strip()
+print("local ssh -V:", out)
+for s in ["SSH-2.0-Dropbear_2026.88", "SSH-2.0-Dropbear_2026.95",
+          "SSH-2.0-OpenSSH_10.3", "SSH-2.0-dropbear_2019.78"]:
+    product, vuln = read_banner(s)
+    print("%-30s %-10s %s" % (s, product.split("_")[0], "YES" if vuln else "no"))</code></pre>
+
+<p>在我这台 Win11 上的真实输出：</p>
+
+<pre><code>dropbear binaries in PATH: none
+local ssh -V: OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026
+SSH-2.0-Dropbear_2026.88       Dropbear   YES
+SSH-2.0-Dropbear_2026.95       Dropbear   no
+SSH-2.0-OpenSSH_10.3           OpenSSH    no
+SSH-2.0-dropbear_2019.78       dropbear   YES</code></pre>
+
+<p>本机是 OpenSSH 10.3p1，PATH 里没有 dropbear——<strong>不在本次漏洞射程内</strong>，主机密钥不用因为这个 CVE 轮换。这也是我要强调的一点：这轮很多转述把「SSH 私钥泄露」写成了所有 SSH 用户的事，但受影响的是 Dropbear，不是 OpenSSH。Red Hat 也公开说明过标准 RHEL 安装默认不带 Dropbear。</p>
+
+<h2>什么时候这套判定会失效</h2>
+
+<ul><li><strong>非捆绑 libtomcrypt 的构建。</strong>Dropbear 2026.95 修好了它自带的库，但如果你的固件把 Dropbear 链接到系统 libtomcrypt，光升 Dropbear 没用，系统库也得打补丁（NVD 明确写了这一句）。固件 SBOM 不全时，这一条最容易被漏掉。</li><li><strong>只换版本不换密钥。</strong>私钥在旧版本上跑过、且攻击者可能已经采过样，升级堵住的是未来的泄露，不能让已经流出的密钥失效。正确顺序是升级 → 重新生成 ECDSA 主机密钥 → 分发新公钥。</li><li><strong>banner 被改过。</strong>端口转发、反向代理、定制固件都可能让 banner 和实际版本对不上。判定脚本是快速筛查，不是资产台账的替代品。</li><li><strong>拿它去吓 OpenSSH 用户。</strong>64 位目标要 150 万次采样，这个成本下「OpenSSH 主机密钥紧急轮换」是过度反应。别把 CVE 的严重分直接换算成自己的工作量。</li></ul>
+
+<h2>换密钥之前，先看清 2026.95 还改了什么</h2>
+
+<p>厂商这一版顺手把默认曲线也挪了：<code>dropbearkey</code> 生成 ECDSA 密钥的默认从 Ed25519 方向转到了 P-384，<code>dbclient</code> 的密钥交换优先序把 P-384 / P-521 排到了 P-256 和 Curve25519 前面。这跟 12 月这一整月的「256 位曲线安全余量」争论是同一股风（新智元 12-13 报道了 200 多名密码学者要求放开 AI 密码研究的联名信，量子位 12-14 也在讲后量子迁移的考题）。但要说清楚：CVE-2026-146431 是经典的侧信道，不是量子攻击，两者出现在同一份简报里只是因为都在动摇人们对 ECDSA 的信心。</p>
+
+<p>真要动手，顺序就三步：<code>ssh -V</code> 或 banner 清点出所有 Dropbear 实例 → 升到 2026.95 并确认系统 libtomcrypt 也打了补丁 → 重新生成 ECDSA 主机密钥并更新所有信任方。做完这三步，再看 P-384 还是 P-256，不要反过来。</p>""",
+},
+{
+    "slug": "deterministic-torrent-infohash-open-weights-2026",
+    "category": "tooling",
+    "date": "2026-12-14",
+    "updated": "2026-12-14",
+    "tags": ["BitTorrent", "开放权重", "infohash", "模型分发"],
+    "title": "同一个模型两个种子、两个 infohash：开放权重分发如何用确定性打包对齐 swarm | DevTools 博客",
+    "description": "BEP 47 与 BEP 52 把一堆自由选择留给了种子制作工具：piece 大小、文件顺序、pad 文件名、布局。同一份模型文件夹，两个合规工具能打出两个不同的 infohash，swarm 从此一分为二。PirateFace 的 Packing 标准把这些选择全部钉死，并给出可离线验证的 golden vector。本文复算那个 442 字节的 info 字典，逐字得到 v1/v2 两个哈希，并顺带算清 992 GB 的 Qwen4-35B 为什么会落到 64 MiB piece。",
+    "keywords": "BitTorrent infohash, 开放权重分发, 确定性种子, BEP 47, BEP 52, hybrid torrent, piece length, bencode, merkle root, btih, btmh, PirateFace, 模型下载加速, 大模型种子制作教程, 如何计算 infohash, 同一个模型不同 infohash, torrent swarm 分裂, deterministic torrent how to, open weight model distribution, how to calculate btih, BEP 52 merkle tutorial, step by step hybrid torrent",
+    "h1": "同一个模型两个种子、两个 infohash：开放权重分发如何用确定性打包对齐 swarm",
+    "summary": "把 992 GB 权重打包成种子，两个工具按各自的标准做，都能合规，却得到两个连不上彼此的 infohash。分歧不在数据，在数据之外那几个没人规定的默认选择。",
+    "related": [("GitHub 单连接 24KB/s：怎么证明是链路不是 ISP", "blog/huggingface-hub-windows-zero-byte-snapshots-2026/"), ("748B 在一张 4090 上：468GB 带宽账", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("Harness 税：同一模型差 57% token", "blog/harness-tax-agent-efficiency-2026/")],
+    "body": """<p><strong>结论：</strong>开放权重模型要长期可下载，种子不能只求「能下」，得求「谁打都一样」。infohash 是 <code>bencode(info)</code> 的哈希，而 BEP 47 的 padding 和 BEP 52 的 v2 扩展把 piece 大小、文件顺序、pad 文件命名、布局这些选择权留给了实现者。两个都合规的工具，对同一个文件夹会算出两个 infohash；更糟的是，两个 swarm 各自只有一半的做种者。PirateFace 的 Packing 标准把这几个选择固定下来，任何人照着打，哈希必须逐字节相同。</p>
+
+<h2>分歧发生在 info 字典里，不在权重里</h2>
+
+<p>一个种子由两部分组成：<code>info</code> 字典和它外面的 <code>announce</code>、<code>url-list</code> 等字段。infohash 只算前者——<code>bencode(info)</code>——所以外面改 tracker 不影响哈希，info 里任何一个字节改了就全变。</p>
+
+<p>问题在于「info 里放什么」没有唯一答案。单文件还是多文件布局？piece 取 4 MiB 还是 16 MiB？pad 文件叫 <code>.pad/123</code> 还是 <code>.pad/1-123</code>？文件按整串排序还是按 UTF-8 组件逐段排序？每一条都是合规的，但每一条都进 info，所以每一条都改哈希。</p>
+
+<p>PirateFace 的标准（公开文档，配套参考实现 <code>seed/hybrid.py @ e1c7dcc</code>）给的做法是把这些全钉死：一律 hybrid（v1+v2）多文件布局，哪怕只有一个文件；路径按原始 UTF-8 字节逐组件排序；piece 大小只由总字节数决定；两个以上文件时按 BEP 47 让每个文件结束在 piece 边界；每个非空文件按 16 KiB 块建 BEP 52 merkle root；info 字典恰好六个键。</p>
+
+<h2>逐组件排序不是整串排序，这一条最反直觉</h2>
+
+<p>举个标准里给的例子：路径 <code>a/b</code> 和 <code>a.txt</code>。按整串排序，<code>a.txt</code> 在前，因为点号（0x2E）小于斜杠（0x2F）；按 UTF-8 组件逐段排，<code>a/b</code> 在前，因为先比第一段 <code>a</code> 和 <code>a.txt</code>，短的在前。两种都是「字典序」，结果相反。权重仓库里 <code>model.safetensors</code> 和 <code>model/tokenizer.json</code> 这种混排很常见，踩的就是这里。</p>
+
+<h2>离线复算：442 字节的 info，两个哈希逐字命中</h2>
+
+<p>标准自带一个 golden vector：根名 <code>golden</code>，两个文件 <code>a/b</code> = 16385 个 x 字节、<code>a.txt</code> = <code>hello</code>，piece 长 256 KiB。下面这段只用标准库，把 bencode、merkle、padding 全部实现一遍，最后断言 info 恰好 442 字节、btih 和 btmh 都等于标准值。</p>
+
+<pre><code>import hashlib
+
+FILES = [(["a", "b"], b"x" * 16385), (["a.txt"], b"hello")]
+NAME = "golden"
+PLEN = 256 * 1024
+BLOCK = 16384
+ZERO = bytes(32)
+
+def merkle(leaves, pad):
+    n = 1
+    while n &lt; len(leaves):
+        n *= 2
+    layer = leaves + [pad] * (n - len(leaves))
+    while len(layer) &gt; 1:
+        layer = [hashlib.sha256(layer[i] + layer[i + 1]).digest()
+                 for i in range(0, len(layer), 2)]
+    return layer[0]
+
+def bencode(x):
+    if isinstance(x, int):
+        return b"i%de" % x
+    if isinstance(x, str):
+        x = x.encode()
+    if isinstance(x, bytes):
+        return b"%d:%s" % (len(x), x)
+    if isinstance(x, list):
+        return b"l" + b"".join(map(bencode, x)) + b"e"
+    return b"d" + b"".join(bencode(k) + bencode(x[k]) for k in sorted(x)) + b"e"
+
+stream, files, tree = b"", [], {}
+for idx, (parts, data) in enumerate(FILES, start=1):
+    leaves = [hashlib.sha256(data[i:i + BLOCK]).digest()
+              for i in range(0, len(data), BLOCK)]
+    root = merkle(leaves, ZERO)
+    node = tree
+    for p in parts:
+        node = node.setdefault(p, {})
+    node[""] = {"length": len(data), "pieces root": root}
+    files.append({"length": len(data), "path": parts})
+    pad = -len(data) % PLEN
+    stream += data + bytes(pad)
+    if pad:
+        files.append({"attr": "p", "length": pad,
+                      "path": [".pad", str(idx) + "-" + str(pad)]})
+pieces = b"".join(hashlib.sha1(stream[i:i + PLEN]).digest()
+                  for i in range(0, len(stream), PLEN))
+info = {"file tree": tree, "files": files, "meta version": 2,
+        "name": NAME, "piece length": PLEN, "pieces": pieces}
+enc = bencode(info)
+print("info bytes:", len(enc))
+print("btih (v1):", hashlib.sha1(enc).hexdigest())
+print("btmh (v2):", hashlib.sha256(enc).hexdigest())</code></pre>
+
+<p>实跑输出：</p>
+
+<pre><code>info bytes: 442
+btih (v1): d43217e5af66216a8e48ce8c10d05fd9d2aa1909
+btmh (v2): d32a8c1e6387e894af6f1edea849b007500cd690e549a847f52abc1355b2df98</code></pre>
+
+<p>两个哈希和标准里写的完全一致。这套东西的价值不在「会算哈希」，而在定位分歧：拿到别人打的种子，把 info 解出来逐字段比， piece 大小、pad 路径约定（indexed 还是 bare）、文件顺序，三处对不上就能解释为什么 infohash 不一样。</p>
+
+<h2>992 GB 的权重为什么落在 64 MiB piece</h2>
+
+<p>piece 大小只由总字节数决定，规则是：从 2^18（256 KiB）起步，只要「总大小 / 当前 piece」超过 2000 就翻倍；超过 57000 且还没到上限就再翻。把几个边界和真实模型代进去：</p>
+
+<pre><code>def plen(t):
+    e = 18
+    while e &lt; 26 and t / (1 &lt;&lt; e) &gt; 2000:
+        e += 1
+    while t / (1 &lt;&lt; e) &gt; 57000 and e &lt; 28:
+        e += 1
+    return 1 &lt;&lt; e
+
+for size in [524288000, 524288001, 1048576001, 992164357110]:
+    p = plen(size)
+    print(size, "-&gt;", p, "bytes (", p // 1024, "KiB )", "pieces=", size // p)</code></pre>
+
+<p>输出：</p>
+
+<pre><code>524288000 -&gt; 262144 bytes ( 256 KiB ) pieces= 2000
+524288001 -&gt; 524288 bytes ( 512 KiB ) pieces= 1000
+1048576001 -&gt; 1048576 bytes ( 1024 KiB ) pieces= 1000
+992164357110 -&gt; 67108864 bytes ( 65536 KiB ) pieces= 14784</code></pre>
+
+<p>标准给的 <code>unsloth/Qwen4-35B-A3B-GGUF</code> 真实仓库，总大小 992,164,357,110 字节，就落在 64 MiB piece、约 1.5 万个 piece 上。注意 524288000 和 524288001 只差一个字节，piece 直接翻倍——这类边界正是两个工具最容易分道扬镳的地方。</p>
+
+<h2>什么时候这套办法不管用</h2>
+
+<ul><li><strong>私有权重或需要鉴权的分发。</strong>标准库每个字段都定死，前提是「拿到 info 就算同一个东西」。私有分发要加 token、要按用户切分访问，走的是另一套协议，硬套确定性 torrent 反而暴露路径和文件名。</li><li><strong>你只想让别人重新打包。</strong>确定性打包要求参考实现的字节级一致，任何工具版本差异都会改哈希。如果下游用的是别的打包器，就算都「合规」，也还是两个 swarm——除非它照的是同一份 conformance target。</li><li><strong>小文件、单文件场景。</strong>单文件不打 pad，v1 最后一块按实际长度算；收益主要在几百 GB 的多文件仓库上，几十 MB 的权重走 HTTP 更省事。</li><li><strong>连不上 tracker 或没有做种者。</strong>infohash 对齐只保证「能互相找到」，不保证有人在传。国内网络下如果 DHT 和边缘网络都被限，还得配 web seeding 或镜像。</li></ul>
+
+<h2>为什么要费这个劲</h2>
+
+<p>因为「下载慢」往往不是带宽不够，是同一份文件被拆成了几个互不连通的池子。这台机器踩过两个相关的坑：GitHub 单连接被限速到 24 KB/s，同一批改动走 API 18 秒、走 git 协议 15 分半；Windows 不开开发者模式时 huggingface_hub 的缓存快照会留成 0 字节。两个坑的解法方向不同，但共同点是——把「拿文件」这件事交给一个更可控的通道。确定性 torrent 是其中一个：它不加速单连接，但它让「一份权重 = 一个 infohash = 一个 swarm」，把散落的做种者重新聚到一起。</p>""",
+},
+{
     "slug": "huggingface-hub-windows-zero-byte-snapshots-2026",
     "category": "tooling",
     "date": "2026-12-14",

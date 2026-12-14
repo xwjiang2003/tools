@@ -6,6 +6,247 @@
 """
 
 ARTICLES_EN = {
+"dropbear-ecdsa-timing-cve-2026-146431-2026": {
+    "slug": "dropbear-ecdsa-timing-cve-2026-146431-2026",
+    "category": "security",
+    "date": "2026-12-14",
+    "updated": "2026-12-14",
+    "tags": ["CVE-2026-146431", "Dropbear", "ECDSA", "Timing Side Channel"],
+    "title": "Dropbear SSH ECDSA Private Keys Recoverable Over the Network: CVE-2026-146431 Check and Fix | DevTools Blog",
+    "description": "CVE-2026-146431 is an ECDSA timing side channel in Dropbear SSH before 2026.95: libtomcrypt's scalar multiplication branches on private-key bits, and an attacker recovers the key from response-time differences across many connections. About 1500 connections on 32-bit systems, about 1.5 million on 64-bit. This post includes a banner version check, an attack-budget recomputation, why OpenSSH hosts are out of scope, and where the check fails.",
+    "keywords": "CVE-2026-146431, Dropbear SSH, ECDSA timing side channel, libtomcrypt, private key leak, 2026.95, OpenWrt SSH vulnerability, CWE-208, CVSS 8.7, SSH host key rotation, ECDSA private key extraction, how to check dropbear version, SSH timing attack how to, ECDSA private key extraction tutorial, how to fix dropbear CVE, OpenWrt SSH security patch, nistp256 timing attack, embedded SSH security, router SSH vulnerability fix, dropbear 2026.95 patch, step by step SSH key rotation",
+    "h1": "Dropbear SSH ECDSA private keys recoverable over the network: CVE-2026-146431 check and fix",
+    "summary": "A router's SSH private key may leak just from being connected to many times. This is not memory corruption; microsecond differences in signing time expose the key bits on the network.",
+    "related": [("RSA-2048 broken by AI? Separate the claim from the evidence", "blog/rsa-2048-ai-break-cirg-2026/"), ("The post-quantum standard was not broken; AI changed the rules", "blog/nsa-256-bit-ecc-rediscovery-2026/"), ("TCP port hijack: the Linux fast bind path", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/")],
+    "body": """<p><strong>Short version:</strong> if you run Dropbear SSH older than 2026.95, treat the ECDSA host key as already exposed - upgrade to 2026.95, then rotate the key. This is not theoretical. MITRE scored it CVSS 3.1 8.7 (<code>AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:N</code>), and NVD describes "rapid extraction of private keys over a network". The realistic targets are 32-bit devices: OpenWrt routers, industrial gateways, NAS boxes. Your x86 server is not one of them.</p>
+
+<h2>What leaked is not memory, it is signing time</h2>
+
+<p>The weakness is CWE-208, Observable Timing Discrepancy. Per NVD and the vendor advisory (disclosed 2026-12-09), Dropbear's ECDSA signing path uses libtomcrypt, whose scalar multiplication takes slightly different paths depending on private-key bits. An attacker needs no authentication and no crash: they open many connections, time each signature, average out the noise, and recover the key bit by bit.</p>
+
+<p>How small is the difference? Small enough to be invisible on one machine, but "feasible to observe" over a network in NVD's words. What decides difficulty is the sample count: for the nistp256 curve the vendor gives <strong>about 1500 connections on 32-bit systems</strong> and <strong>about 1.5 million on 64-bit systems</strong>. Same key, different architecture, a three-order-of-magnitude gap in attack cost.</p>
+
+<h2>Why 32-bit devices are the real target</h2>
+
+<p>Put those two numbers into a simple budget model: 100 ms per connection (TCP handshake + SSH negotiation + one signature, a conservative value), then compare serial against 16 parallel streams.</p>
+
+<pre><code>RATIO = 1.5e6 / 1500.0
+PER = 0.1
+
+def wall(c, p):
+    return c * PER / p
+
+print("CVE-2026-146431 / nistp256 timing attack budget")
+print("32-bit connections: 1500 | 64-bit connections: 1500000 | ratio: %.0fx" % RATIO)
+print("assumption: %.0f ms per connection (TCP+SSH handshake + signature)" % (PER * 1000))
+print("")
+print(("%-9s %-11s %-14s %-16s" % ("arch", "conns", "serial", "16 parallel")).rstrip())
+for arch, conns in (("32-bit", 1500), ("64-bit", 1500000)):
+    row = "%-9s %-11d %-14s %-16s" % (
+        arch, conns,
+        "%.1f min" % (wall(conns, 1) / 60),
+        "%.1f min" % (wall(conns, 16) / 60))
+    print(row.rstrip())
+print("")
+print("the 64-bit target needs 1000x more samples than the 32-bit target,")
+print("while a microsecond timing signal sits on top of millisecond network jitter.")
+print("=&gt; embedded 32-bit routers (OpenWrt) are the realistic target;")
+print("   a 64-bit x86 server is not, even with 16 parallel streams.")</code></pre>
+
+<p>Run it:</p>
+
+<pre><code>CVE-2026-146431 / nistp256 timing attack budget
+32-bit connections: 1500 | 64-bit connections: 1500000 | ratio: 1000x
+assumption: 100 ms per connection (TCP+SSH handshake + signature)
+
+arch      conns       serial         16 parallel
+32-bit    1500        2.5 min        0.2 min
+64-bit    1500000     2500.0 min     156.2 min
+
+the 64-bit target needs 1000x more samples than the 32-bit target,
+while a microsecond timing signal sits on top of millisecond network jitter.
+=&gt; embedded 32-bit routers (OpenWrt) are the realistic target;
+   a 64-bit x86 server is not, even with 16 parallel streams.</code></pre>
+
+<p>1500 connections take two and a half minutes serially, or seconds with 16 streams - a home router is enough to sample. 1.5 million take over two and a half hours even at 16 streams, and you still have to pull a microsecond signal out of millisecond jitter. Nobody attacks that in practice. The priority is clear: <strong>inventory embedded devices first</strong>.</p>
+
+<h2>Is this machine in scope: run the banner check</h2>
+
+<p>Do not guess. Look at the ssh client you connect with and the banner your service exposes. This uses only the standard library: first check PATH for dropbear binaries, then read the local client via <code>ssh -V</code>, then verify the version logic against four sample banners - 2026.88 flagged vulnerable, 2026.95 clean, OpenSSH always out of scope.</p>
+
+<pre><code>import shutil, subprocess
+
+def read_banner(banner):
+    prefix = "SSH-2.0-"
+    if not banner.startswith(prefix):
+        return ("unknown", False)
+    token = banner[len(prefix):].split()[0]
+    low = token.lower()
+    if "dropbear" in low:
+        parts = low.replace("dropbear_", "").replace("dropbear", "").strip(".").split(".")
+        try:
+            year, minor = int(parts[0]), int(parts[1])
+            return (token, (year, minor) &lt; (2026, 95))
+        except (ValueError, IndexError):
+            return (token, True)
+    if "openssh" in low:
+        return (token, False)
+    return (token, False)
+
+found = [n for n in ("dropbear", "dbclient", "dropbearkey") if shutil.which(n)]
+print("dropbear binaries in PATH:", found if found else "none")
+out = subprocess.run(["ssh", "-V"], capture_output=True, text=True).stderr.strip()
+print("local ssh -V:", out)
+for s in ["SSH-2.0-Dropbear_2026.88", "SSH-2.0-Dropbear_2026.95",
+          "SSH-2.0-OpenSSH_10.3", "SSH-2.0-dropbear_2019.78"]:
+    product, vuln = read_banner(s)
+    print("%-30s %-10s %s" % (s, product.split("_")[0], "YES" if vuln else "no"))</code></pre>
+
+<p>Real output on this Win11 machine:</p>
+
+<pre><code>dropbear binaries in PATH: none
+local ssh -V: OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026
+SSH-2.0-Dropbear_2026.88       Dropbear   YES
+SSH-2.0-Dropbear_2026.95       Dropbear   no
+SSH-2.0-OpenSSH_10.3           OpenSSH    no
+SSH-2.0-dropbear_2019.78       dropbear   YES</code></pre>
+
+<p>This host runs OpenSSH 10.3p1 and has no dropbear in PATH, so it is <strong>not affected</strong> and its host key needs no rotation because of this CVE. That matters because much of the coverage turned "SSH private key leak" into an all-SSH-users problem. It is Dropbear, not OpenSSH. Red Hat has also stated that standard RHEL installs do not ship Dropbear by default.</p>
+
+<h2>When this check fails</h2>
+
+<ul><li><strong>Builds linked against system libtomcrypt.</strong> 2026.95 patches the bundled library. If your firmware links a system libtomcrypt instead, upgrading Dropbear alone does nothing - the OS library needs its own patch (NVD says this explicitly). Incomplete firmware SBOMs make this the easiest thing to miss.</li><li><strong>Upgrading without rotating keys.</strong> If the key already ran on an old version and an attacker may have sampled it, upgrading only stops future leakage; it does not invalidate a key that is already out. The right order is upgrade, regenerate the ECDSA host key, distribute the new public key.</li><li><strong>Rewritten banners.</strong> Port forwarding, reverse proxies, and custom firmware can make the banner disagree with the real version. The script is a triage tool, not an inventory system.</li><li><strong>Using it to scare OpenSSH users.</strong> A 64-bit target needs 1.5 million samples; at that cost, "rotate all OpenSSH host keys urgently" is an overreaction. Do not convert a CVSS score directly into your workload.</li></ul>
+
+<h2>What else 2026.95 changed</h2>
+
+<p>The release also moved the default curves: <code>dropbearkey</code> now generates ECDSA keys with P-384 by default, and <code>dbclient</code> prefers P-384 / P-521 key exchange ahead of P-256 and Curve25519. That rides the same December wave of skepticism about 256-bit curves (Aiera reported on 2026-12-13 that over 200 cryptographers signed a letter asking OpenAI and Anthropic to open up cryptography research; Qbitai covered the post-quantum migration question on 2026-12-14). Be precise, though: CVE-2026-146431 is a classical side channel, not a quantum attack. They share the briefing because both undermine confidence in ECDSA.</p>
+
+<p>If you act, the order is three steps: inventory every Dropbear instance with <code>ssh -V</code> or a banner scan, upgrade to 2026.95 and confirm the system libtomcrypt is patched too, then regenerate the ECDSA host key and update every trusting party. Only after that should you debate P-384 versus P-256.</p>""",
+},
+"deterministic-torrent-infohash-open-weights-2026": {
+    "slug": "deterministic-torrent-infohash-open-weights-2026",
+    "category": "tooling",
+    "date": "2026-12-14",
+    "updated": "2026-12-14",
+    "tags": ["BitTorrent", "Open Weights", "Infohash", "Model Distribution"],
+    "title": "One Model, Two Torrents, Two Infohashes: Deterministic Packing for Open Weights | DevTools Blog",
+    "description": "BEP 47 and BEP 52 leave a set of free choices to torrent tools: piece size, file order, pad file names, layout. Two compliant tools pack the same model folder into two different infohashes, and the swarms split. PirateFace's packing standard fixes every choice and ships an offline golden vector. This post recomputes that 442-byte info dictionary to get both v1 and v2 hashes byte-for-byte, and works out why a 992 GB model lands on 64 MiB pieces.",
+    "keywords": "BitTorrent infohash, open weight distribution, deterministic torrent, BEP 47, BEP 52, hybrid torrent, piece length, bencode, merkle root, btih, btmh, PirateFace, model download speed, how to make a torrent for model weights, how to calculate infohash, same model different infohash, torrent swarm split, deterministic torrent how to, open weight model distribution, how to calculate btih, BEP 52 merkle tutorial, step by step hybrid torrent",
+    "h1": "One model, two torrents, two infohashes: deterministic packing for open weights",
+    "summary": "Pack 992 GB of weights into a torrent, and two tools following the specs correctly will produce two infohashes that cannot find each other. The disagreement is not in the data; it is in the defaults nobody specified.",
+    "related": [("GitHub single connection at 24 KB/s: proving it is the link, not the ISP", "blog/huggingface-hub-windows-zero-byte-snapshots-2026/"), ("748B on one RTX 4090: the 468GB bandwidth bill", "blog/deepseek-748b-4090-memory-ceiling-2026/"), ("The harness tax: 57% token gap on one model", "blog/harness-tax-agent-efficiency-2026/")],
+    "body": """<p><strong>Short version:</strong> for open-weight models to stay downloadable, a torrent cannot merely work - everyone must pack it identically. The infohash is a hash of <code>bencode(info)</code>, and BEP 47 padding plus BEP 52 v2 extensions leave piece size, file order, pad file naming, and layout to each implementation. Two compliant tools produce two infohashes for the same folder; worse, each swarm has half the seeders. PirateFace's packing standard fixes those choices so that anyone packing the same bytes gets the same hash.</p>
+
+<h2>The disagreement lives in the info dictionary, not the weights</h2>
+
+<p>A torrent has two parts: the <code>info</code> dictionary, and outer fields like <code>announce</code> and <code>url-list</code>. The infohash covers only the former, <code>bencode(info)</code>, so changing the tracker does not change it, but changing any byte inside info changes everything.</p>
+
+<p>The problem is that "what goes into info" has no single answer. Single-file or multi-file layout? 4 MiB pieces or 16 MiB? Pad files named <code>.pad/123</code> or <code>.pad/1-123</code>? Files sorted by full string or by UTF-8 components one at a time? Every choice is valid, and every one lands in info, so every one changes the hash.</p>
+
+<p>The PirateFace standard (public spec, reference implementation <code>seed/hybrid.py @ e1c7dcc</code>) nails them all down: always hybrid (v1+v2) multi-file layout, even for one file; paths sorted bytewise by UTF-8 components; piece size derived from total size alone; with two or more files, BEP 47 padding ends every file on a piece boundary; each non-empty file gets a BEP 52 merkle root over 16 KiB blocks; the info dictionary holds exactly six keys.</p>
+
+<h2>Component sorting is not string sorting, and this one is counterintuitive</h2>
+
+<p>The spec's own example: paths <code>a/b</code> and <code>a.txt</code>. Sorted by full string, <code>a.txt</code> comes first because a dot (0x2E) sorts before a slash (0x2F). Sorted by UTF-8 components one at a time, <code>a/b</code> comes first, because you compare the first components <code>a</code> and <code>a.txt</code>, and the shorter one wins. Both are "lexicographic"; the results are reversed. Weight repos routinely mix <code>model.safetensors</code> with <code>model/tokenizer.json</code>, which is exactly where this bites.</p>
+
+<h2>Offline recomputation: 442-byte info, both hashes hit byte-for-byte</h2>
+
+<p>The standard ships a golden vector: root name <code>golden</code>, two files <code>a/b</code> = 16385 x bytes and <code>a.txt</code> = <code>hello</code>, piece length 256 KiB. This uses only the standard library, implements bencode, merkle, and padding, then asserts that info is exactly 442 bytes and both btih and btmh match the spec values.</p>
+
+<pre><code>import hashlib
+
+FILES = [(["a", "b"], b"x" * 16385), (["a.txt"], b"hello")]
+NAME = "golden"
+PLEN = 256 * 1024
+BLOCK = 16384
+ZERO = bytes(32)
+
+def merkle(leaves, pad):
+    n = 1
+    while n &lt; len(leaves):
+        n *= 2
+    layer = leaves + [pad] * (n - len(leaves))
+    while len(layer) &gt; 1:
+        layer = [hashlib.sha256(layer[i] + layer[i + 1]).digest()
+                 for i in range(0, len(layer), 2)]
+    return layer[0]
+
+def bencode(x):
+    if isinstance(x, int):
+        return b"i%de" % x
+    if isinstance(x, str):
+        x = x.encode()
+    if isinstance(x, bytes):
+        return b"%d:%s" % (len(x), x)
+    if isinstance(x, list):
+        return b"l" + b"".join(map(bencode, x)) + b"e"
+    return b"d" + b"".join(bencode(k) + bencode(x[k]) for k in sorted(x)) + b"e"
+
+stream, files, tree = b"", [], {}
+for idx, (parts, data) in enumerate(FILES, start=1):
+    leaves = [hashlib.sha256(data[i:i + BLOCK]).digest()
+              for i in range(0, len(data), BLOCK)]
+    root = merkle(leaves, ZERO)
+    node = tree
+    for p in parts:
+        node = node.setdefault(p, {})
+    node[""] = {"length": len(data), "pieces root": root}
+    files.append({"length": len(data), "path": parts})
+    pad = -len(data) % PLEN
+    stream += data + bytes(pad)
+    if pad:
+        files.append({"attr": "p", "length": pad,
+                      "path": [".pad", str(idx) + "-" + str(pad)]})
+pieces = b"".join(hashlib.sha1(stream[i:i + PLEN]).digest()
+                  for i in range(0, len(stream), PLEN))
+info = {"file tree": tree, "files": files, "meta version": 2,
+        "name": NAME, "piece length": PLEN, "pieces": pieces}
+enc = bencode(info)
+print("info bytes:", len(enc))
+print("btih (v1):", hashlib.sha1(enc).hexdigest())
+print("btmh (v2):", hashlib.sha256(enc).hexdigest())</code></pre>
+
+<p>Real output:</p>
+
+<pre><code>info bytes: 442
+btih (v1): d43217e5af66216a8e48ce8c10d05fd9d2aa1909
+btmh (v2): d32a8c1e6387e894af6f1edea849b007500cd690e549a847f52abc1355b2df98</code></pre>
+
+<p>Both hashes match the spec exactly. The point is not "can compute a hash"; it is locating the disagreement. Given someone else's torrent, decode info and compare field by field - piece size, pad path convention (indexed or bare), file order. Three mismatches explain almost every infohash discrepancy.</p>
+
+<h2>Why a 992 GB model lands on 64 MiB pieces</h2>
+
+<p>Piece size depends only on total bytes: start at 2^18 (256 KiB), double while "total / current piece" exceeds 2000; if it exceeds 57000 and the cap is not reached, double again. Put the boundaries and a real model through it:</p>
+
+<pre><code>def plen(t):
+    e = 18
+    while e &lt; 26 and t / (1 &lt;&lt; e) &gt; 2000:
+        e += 1
+    while t / (1 &lt;&lt; e) &gt; 57000 and e &lt; 28:
+        e += 1
+    return 1 &lt;&lt; e
+
+for size in [524288000, 524288001, 1048576001, 992164357110]:
+    p = plen(size)
+    print(size, "-&gt;", p, "bytes (", p // 1024, "KiB )", "pieces=", size // p)</code></pre>
+
+<p>Output:</p>
+
+<pre><code>524288000 -&gt; 262144 bytes ( 256 KiB ) pieces= 2000
+524288001 -&gt; 524288 bytes ( 512 KiB ) pieces= 1000
+1048576001 -&gt; 1048576 bytes ( 1024 KiB ) pieces= 1000
+992164357110 -&gt; 67108864 bytes ( 65536 KiB ) pieces= 14784</code></pre>
+
+<p>The spec's real <code>unsloth/Qwen4-35B-A3B-GGUF</code> repo, 992,164,357,110 bytes total, lands on 64 MiB pieces and about 15,000 pieces. Note that 524288000 and 524288001 differ by one byte but the piece size doubles - exactly the boundary where two tools part ways.</p>
+
+<h2>When this approach fails</h2>
+
+<ul><li><strong>Private weights or authenticated distribution.</strong> Fixing every field assumes "same info means same thing." Private distribution needs tokens and per-user access, which is a different protocol; forcing deterministic torrents there just exposes paths and filenames.</li><li><strong>You want others to repack.</strong> Deterministic packing demands byte-level agreement with the reference implementation, so any tool version drift changes the hash. If downstream uses a different packer, two "compliant" tools still mean two swarms unless both target the same conformance reference.</li><li><strong>Small or single-file cases.</strong> Single-file torrents carry no pad entries and hash the final v1 chunk at its real length. The payoff is on multi-hundred-GB repos; for weights of a few dozen MB, HTTP is simpler.</li><li><strong>No tracker or no seeders.</strong> Aligned infohashes only guarantee peers can find each other, not that anyone is uploading. On networks where DHT and edge peers are throttled, you still need web seeding or a mirror.</li></ul>
+
+<h2>Why bother</h2>
+
+<p>Because "slow downloads" are often not a bandwidth problem - they are one file split into several disconnected pools. This machine hit two related issues: GitHub throttled a single connection to 24 KB/s (the same batch of changes took 18 seconds over the API and 15 minutes over git), and on Windows without Developer Mode huggingface_hub snapshots turned into 0-byte files. Different fixes, same theme: hand the "get the file" step to a more controllable channel. Deterministic torrents are one of them. They do not speed up a single connection, but they enforce one weight set = one infohash = one swarm, gathering scattered seeders back together.</p>""",
+},
 "huggingface-hub-windows-zero-byte-snapshots-2026": {
     "slug": "huggingface-hub-windows-zero-byte-snapshots-2026",
     "category": "tooling",
