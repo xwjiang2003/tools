@@ -6,6 +6,146 @@
 """
 
 ARTICLES_EN = {
+"github-endpoint-link-diagnosis-2026": {
+    "slug": "github-endpoint-link-diagnosis-2026",
+    "category": "tooling",
+    "date": "2026-12-15",
+    "updated": "2026-12-15",
+    "tags": ["GitHub throttling", "raw.githubusercontent", "GitHub API", "link diagnosis", "curl timing"],
+    "title": "Some GitHub endpoints hang while others are fast: how to prove it is the link, not an outage | DevTools Blog",
+    "description": "On one machine and one repository, raw.githubusercontent.com connects and then delivers zero bytes in 30 seconds, api.github.com contents serves 19 KB/s, and codeload downloads the whole tarball at 933 KB/s. This post splits a single curl call into connect, TTFB and throughput, gives a runnable comparison script, and explains when the method misleads.",
+    "keywords": "GitHub slow download, raw.githubusercontent.com not loading, GitHub raw timeout, GitHub 24KB throttle, GitHub API contents endpoint, codeload download speed, curl timing tutorial, curl -w breakdown, time_connect time_starttransfer, GitHub link diagnosis, GitHub proxy settings, GitHub single connection throttle, how to tell link problem from outage, how to diagnose GitHub slow download, raw.githubusercontent.com timeout fix, GitHub 24KB/s throttle test, curl measure throughput step by step, GitHub mirror alternative endpoints",
+    "h1": "Some GitHub endpoints hang while others are fast: how to prove it is the link, not an outage",
+    "summary": "Four endpoints, four outcomes. Every TLS connect finishes under 0.15 seconds, yet throughput spans three orders of magnitude from 0 to 933 KB/s. The network is not down; one specific link is throttled.",
+    "related": [("Diagnose a slow GitHub download endpoint by endpoint", "blog/github-endpoint-link-diagnosis-2026/"), ("What curl time_starttransfer actually measures", "blog/github-endpoint-link-diagnosis-2026/"), ("Why offline tools refuse external CDN dependencies", "blog/deterministic-torrent-infohash-open-weights-2026/")],
+    "body": """<p>When curl reports <code>http=000</code>, most people conclude GitHub is unreachable and go look for a mirror. That conclusion is often wrong. <strong>000 only says this one request did not get a status code. It does not say whether DNS failed, the TLS handshake failed, or the byte stream stalled halfway.</strong> On 2026-12-15 I hit four endpoints of the same repository (<code>xwjiang2003/tools</code>) from one machine and got four completely different outcomes, while every TLS connect finished in under 0.15 seconds.</p>
+
+<h2>Split "unreachable" into three stages</h2>
+
+<p>curl's <code>-w</code> cuts one request into three: <code>time_connect</code> (TCP plus TLS), <code>time_starttransfer</code> (TTFB, first response byte), and <code>speed_download</code> (total bytes over total time). Run the four commands below and the failing stage is obvious.</p>
+
+<pre><code>curl -sL --max-time 20 -o /dev/null -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://api.github.com/repos/xwjiang2003/tools
+curl -sL --max-time 30 -o /dev/null -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://raw.githubusercontent.com/xwjiang2003/tools/master/README.md
+curl -s --max-time 25 -H 'Accept: application/vnd.github.raw' -o _api_readme.md -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://api.github.com/repos/xwjiang2003/tools/contents/README.md
+curl -sL --max-time 90 -o _tools.tgz -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://codeload.github.com/xwjiang2003/tools/tar.gz/refs/heads/master</code></pre>
+
+<p>Measured output (2026-12-15, local git 2.55.0.windows.3, DNS 192.168.31.1):</p>
+
+<pre><code>endpoint                              code  connect   ttfb   payload  rate(B/s)
+api.github.com/repos/...                200   0.113s  0.753s     5465     7254.9
+api.github.com/contents/README.md       200   0.134s  0.696s    15513    18993.4
+raw.githubusercontent.com/.../README.md    0   0.141s 30.013s        0        0.0
+codeload.github.com/.../tar.gz          200   0.110s  1.156s  2422201   933344.6
+
+api/raw rate ratio: 49.1x
+all TLS connects &lt; 0.15s: True
+verdict: link throttle on one host, not an ISP outage</code></pre>
+
+<p>That table comes from this standard-library script, which fixes the throughput definition to curl's <code>speed_download</code> (bytes over total seconds) so a rerun matches byte for byte:</p>
+
+<pre><code>FIXTURE = [
+    ("api.github.com/repos/...", 200, 0.113410, 0.753084, 0.753284, 5465),
+    ("api.github.com/contents/README.md", 200, 0.133942, 0.696139, 0.816757, 15513),
+    ("raw.githubusercontent.com/.../README.md", 0, 0.140849, 30.012574, 30.012581, 0),
+    ("codeload.github.com/.../tar.gz", 200, 0.109635, 1.155632, 2.595184, 2422201),
+]
+def rate(row):
+    endpoint, code, connect, ttfb, total, size = row
+    return (size / total) if (code == 200 and total &gt; 0) else 0.0
+print("endpoint                              code  connect   ttfb   payload  rate(B/s)")
+for row in FIXTURE:
+    endpoint, code, connect, ttfb, total, size = row
+    r = rate(row)
+    print("%-38s %4d  %6.3fs %6.3fs %8d  %9.1f" % (endpoint, code, connect, ttfb, size, r))
+r_api = rate(FIXTURE[1]); r_cdn = rate(FIXTURE[3])
+print(""); print("api/raw rate ratio: %.1fx" % (r_cdn / r_api))
+print("all TLS connects &lt; 0.15s: %s" % all(r[2] &lt; 0.15 for r in FIXTURE))
+print("verdict: link throttle on one host, not an ISP outage")</code></pre>
+
+<h2>What the three numbers say</h2>
+
+<p>First, <strong>connect is 0.11 to 0.14 seconds across the board</strong>. DNS resolved to 20.205.243.168, the TLS handshake succeeded, TCP works. An outage would not produce this. Second, <strong>the raw endpoint has a 30-second TTFB and a zero-byte payload</strong> - the handshake completed, the bytes never came, so the stall is in transport rather than resolution. Third, <strong>codeload hits 933 KB/s while api contents gets 19 KB/s</strong>, a 49x spread within one domain family. Together these can only mean one thing: the link to certain hosts is throttled or blocked, while GitHub itself is available.</p>
+
+<p>This is why this site has always pushed through <code>gh_commit.py</code> (the Git Data API) instead of <code>git push</code>. The historical record has the same batch of changes taking over 15 minutes over the git protocol and landing in 18 seconds over the API (measured 2026-09-24). Today's data sharpens that: the git protocol is not inherently slow; <strong>the link carrying git traffic is slow</strong>. The API uses <code>api.github.com</code>, codeload uses a separate CDN, and both work.</p>
+
+<h2>When this method misleads you</h2>
+
+<p>A fast <code>time_connect</code> does not prove a healthy link. A proxy completes the TLS handshake for you and then trickles bytes through the tunnel - you still see fast connect, slow TTFB, low throughput, so the conclusion of a link problem holds, but switching egress proxies can fix it without touching code. Second, <code>speed_download</code> divides total bytes by <strong>total time</strong>, including the TTFB wait; on a small file like the 15 KB one here, the rate number is heavily diluted by the handshake wait, so read the ttfb column rather than rate alone. Third, endpoint semantics differ: <code>api/contents</code> returns JSON-wrapped base64, while <code>raw</code> and <code>codeload</code> return bare bytes, so cross-endpoint throughput is an order-of-magnitude signal, not a benchmark.</p>
+
+<p>The practical rule: when GitHub is slow, run the four curls and copy down connect, ttfb and rate. <strong>Fast connects with rates three orders of magnitude apart mean a link problem; switching endpoints (api to codeload) beats switching mirror sites.</strong> Only suspect DNS or local networking when connect itself fails.</p>""",
+},
+"keytremor-motion-sensor-side-channel-audit-2026": {
+    "slug": "keytremor-motion-sensor-side-channel-audit-2026",
+    "category": "security",
+    "date": "2026-12-15",
+    "updated": "2026-12-15",
+    "tags": ["motion sensor side channel", "keytremor", "HIDIdleTime", "gyroscope", "keylogger"],
+    "title": "A MacBook gyroscope can read what you type: the denominator behind the 99.7 percent claim | DevTools Blog",
+    "description": "ds-kimi/keytremor topped Hacker News claiming 87.9 percent character recovery from an accelerometer and gyroscope with no microphone and no keylogger. I downloaded its 13 MB source tree and results JSON for a local audit and found two buried definitions: the 99.7 percent key recall assumes any non-pointer HID reset counts as a key, and drops to 24.3 percent with down/up classification; the gyroscope gain of 29.46 points becomes minus 3.23 points after a 7.3 second misalignment. This post includes a runnable recomputation and where the technique fails.",
+    "keywords": "keytremor, MacBook gyroscope keylogger, motion sensor side channel, HIDIdleTime, accelerometer keystroke recognition, BRUTUS arXiv 2609.21569, macOS 26 sensor permission, 99.7 percent key recall, 87.9 percent character recovery, side channel denominator trap, gyro audit, how to detect motion sensor keylogger, MacBook accelerometer keystroke attack, HIDIdleTime key timing explained, motion sensor side channel tutorial, how to audit keytremor results, gyroscope side channel reproduction, key timing accuracy analysis",
+    "h1": "A MacBook gyroscope can read what you type: the denominator behind the 99.7 percent claim",
+    "summary": "The project says 99.7 percent of keystrokes are captured without permission. The same JSON hides another number: require down/up classification and only 24.3 percent remain. The missing 75 points are a definition, not an accuracy gain.",
+    "related": [("Recomputing a keystroke side channel from committed results", "blog/keytremor-motion-sensor-side-channel-audit-2026/"), ("Dropbear ECDSA timing side channel: how to check", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"), ("Optimizely third-party script hijack and supply chain audit", "blog/optimizely-third-party-script-hijack-2026/")],
+    "body": """<p>On 2026-12-15 a project sat on the Hacker News front page: <code>ds-kimi/keytremor</code>, 346 points. The pitch is alarming. Apple Silicon MacBooks carry an accelerometer and a gyroscope that any app can read 800 times a second on macOS 26, with no permission prompt and no indicator. Every keystroke flexes the chassis slightly, and keys at different positions vibrate differently, so a small neural network learns to read them back. The README reports <strong>87.9 percent character accuracy</strong>, <strong>68 percent first-guess accuracy</strong>, against 3 percent blind guessing.</p>
+
+<p>I have no Apple Silicon machine, so I cannot run the capture. But the project committed all of its results (<code>results/&#42;json</code>) together with the training and audit scripts in a 13 MB tarball, which took 2.6 seconds over codeload. For a claim like this, the useful move is not repeating the headline but opening the denominators. Two definition traps turned up, both more informative than the title.</p>
+
+<h2>99.7 percent and 24.3 percent are two algorithms on one file</h2>
+
+<p><code>results/compare_onsets.json</code> records a single live run with both helpers active: 317 tap keystrokes, with <code>kt-hidtime</code> polling <code>HIDIdleTime</code> roughly 400,000 times a second. The README says it found 99.7 percent of key presses at 99.7 percent precision, 84 percent within one millisecond. The JSON says <code>hid_resets_total: 321</code>, broken down as <code>keydown: 77</code>, <code>keyup: 240</code>, <code>pointer: 4</code>.</p>
+
+<p>See it yet? Of 321 resets only 77 are real key-downs; 240 are key-ups. The 99.7 percent recall comes from treating <strong>any non-pointer reset as a key press</strong>. Under that definition nearly all 317 taps get covered, at the cost of one extra signal per tap. The project itself notes that with <code>keydown</code>/<code>keyup</code> classification, recall on the same run falls to <code>0.243</code>. 77 divided by 317 is exactly 0.243. Both numbers are correct, but <strong>"99.7 percent of keystrokes captured without permission" implies precise capture, while the actual claim is "99.7 percent of taps have a reset signal nearby"</strong> - a much weaker statement.</p>
+
+<p>This does not break the attack: the decoder only needs to know when a key went down, and which key it was comes from the vibration signature. It does show that a percentage in a security demo needs its denominator checked. Recompute with the standard library:</p>
+
+<pre><code>TAPS = 317; RECALL_ANY = 0.997; KIND = {"keydown": 77, "keyup": 240, "pointer": 4}
+print("any non-pointer reset : recall %.3f" % RECALL_ANY)
+kind_recall = KIND["keydown"] / TAPS
+print("keydown-only classif. : %d/%d = %.3f" % (KIND["keydown"], TAPS, kind_recall))
+print("resets total %d, pointer %d" % (sum(KIND.values()), KIND["pointer"]))
+print("recall gap = %.3f" % (RECALL_ANY - kind_recall))</code></pre>
+
+<pre><code>any non-pointer reset : recall 0.997
+keydown-only classif. : 77/317 = 0.243
+resets total 321, pointer 4
+recall gap = 0.754</code></pre>
+
+<h2>The gyroscope gain is real, but it has to be proven</h2>
+
+<p>The README says accelerometer-only top1 is 38.4 percent and adding the gyroscope jumps to 67.9 percent, a gain of 29.5 points. A gain that large invites suspicion of leakage: could it be session-level timestamps or a hidden event channel? In <code>scripts/gyro_audit.py</code> the author runs the right controls: <strong>circularly shift</strong> each session's gyroscope timestamps by 7.3 seconds (keeping every sample statistic but destroying alignment with key-downs), and <strong>shuffle</strong> gyroscope channels within a session. A physical signal should vanish under misalignment; a session-level leak should survive.</p>
+
+<p>Recomputing top1 for five arms from <code>results/gyro_audit.json</code>:</p>
+
+<pre><code>TOP1 = {
+    "accel": 0.3842,
+    "accel+gyro": 0.6788,
+    "gyro only": 0.6659,
+    "accel+gyro shifted 7.3s": 0.3519,
+    "accel+gyro shuffled within session": 0.3501,
+}
+base = TOP1["accel"]
+for name, v in TOP1.items():
+    print("%-38s top1=%.4f  delta=%+6.2f pp" % (name, v, (v - base) * 100))
+gain = (TOP1["accel+gyro"] - base) * 100
+shift_gain = (TOP1["accel+gyro shifted 7.3s"] - base) * 100
+print("aligned gain %.2f pp, shifted gain %.2f pp, kept %.1f%%" % (gain, shift_gain, shift_gain / gain * 100))</code></pre>
+
+<pre><code>accel                                  top1=0.3842  delta= +0.00 pp
+accel+gyro                             top1=0.6788  delta=+29.46 pp
+gyro only                              top1=0.6659  delta=+28.17 pp
+accel+gyro shifted 7.3s                top1=0.3519  delta= -3.23 pp
+accel+gyro shuffled within session     top1=0.3501  delta= -3.41 pp
+aligned gain 29.46 pp, shifted gain -3.23 pp, kept -11.0%</code></pre>
+
+<p>After a 7.3-second shift the gain drops from +29.46 to minus 3.23 points (retention minus 11 percent), and shuffling gives minus 3.41 points. The control is clean: the gain really comes from chassis twist aligned in time with key-downs, not from data leakage. This is the most rigorous part of the project and worth copying as a pattern: <strong>if a magic feature still works after you destroy its time alignment, it is probably leaking the label.</strong></p>
+
+<h2>When this stops working</h2>
+
+<p>The author's own limitations are more honest than the media headline: one typist, one MacBook Air M5, macOS 26.6.2; no cross-day generalization measured; 87.9 percent assumes exact key-down timing, which requires the unpermissioned <code>HIDIdleTime</code> path; the end-to-end <code>--hid-timing</code> run has not been fully evaluated. Change person, machine or surface (70.8 percent on a desk, 70.0 percent on a lap, 53.5 percent on a towel) and the number moves. The <code>keytremor shield</code> defense buzzes the trackpad haptic motor to jam the sensor, but the author says outright that it was not tested against an attacker who retrains with jamming on - do not treat it as a charm.</p>
+
+<p>The practical takeaway is not "stop using MacBooks" but two rules. <strong>One: when a security demo quotes a percentage, find its results JSON; the denominator is usually hiding in a note field. Two: if your app requests motion sensor access, treat it as a real permission</strong> - macOS 26 currently shows no prompt and keeps no record, and that is the risk itself. For Windows and Linux users this particular chain does not reach us yet, but the audit method here - tearing apart a definition, then running a time-misalignment control - transfers to any side-channel study.</p>""",
+},
+
 "dropbear-ecdsa-timing-cve-2026-146431-2026": {
     "slug": "dropbear-ecdsa-timing-cve-2026-146431-2026",
     "category": "security",

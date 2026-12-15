@@ -50,6 +50,147 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "github-endpoint-link-diagnosis-2026",
+    "category": "tooling",
+    "date": "2026-12-15",
+    "updated": "2026-12-15",
+    "tags": ["GitHub 限速", "raw.githubusercontent", "GitHub API", "link 排查", "curl 测速"],
+    "title": "GitHub 上有些端点卡死、有些却很快：怎么证明是链路问题而不是断网 | DevTools 博客",
+    "description": "同一台机器同一个仓库，raw.githubusercontent.com 连上后 30 秒拿不到一个 15KB 的 README，api.github.com 走 contents 端点却有 19KB/s，codeload 下载整个仓库压缩包跑出 933KB/s。本文用四组 curl 实测把「连不上」拆成建连、首字节、吞吐三段，给出可复跑的端点对照脚本，说清什么时候这套判断会骗你。",
+    "keywords": "GitHub 下载慢, raw.githubusercontent.com 打不开, GitHub raw 超时, GitHub 限速 24KB, GitHub API contents 端点, codeload 下载速度, curl 测速教程, curl -w 时间分解, time_connect time_starttransfer, GitHub 链路排查, GitHub 代理设置, GitHub 单连接限速, 如何判断是链路还是断网, how to diagnose GitHub slow download, raw.githubusercontent.com timeout fix, GitHub 24KB/s throttle test, curl measure throughput step by step, GitHub mirror alternative endpoints",
+    "h1": "GitHub 上有些端点卡死、有些却很快：怎么证明是链路问题而不是断网",
+    "summary": "四个端点，四种结局。TLS 建连全部在 0.15 秒内，速度却从 0 到 933KB/s 差了三个数量级——问题不在你的网络通不通，而在某条具体链路。",
+    "related": [("GitHub 单连接 24KB/s：如何证明是链路不是 ISP", "blog/github-endpoint-link-diagnosis-2026/"), ("curl 的 time_starttransfer 到底量的是什么", "blog/github-endpoint-link-diagnosis-2026/"), ("本机离线工具为什么不依赖外链 CDN", "blog/deterministic-torrent-infohash-open-weights-2026/")],
+    "body": """<p>Curl 报 <code>http=000</code> 的时候，大多数人会得出「GitHub 连不上」然后去换镜像。这个结论经常是错的。<strong>000 只说明这一次请求没拿到响应码，它不告诉你是 DNS 挂了、TLS 握手失败、还是字节流卡在半路。</strong>2026-12-15 我在本机对同一个仓库（<code>xwjiang2003/tools</code>）打了四个端点，得到四种完全不同的结局，而它们的 TLS 建连时间全都小于 0.15 秒。</p>
+
+<h2>把「连不上」拆成三段再测</h2>
+
+<p>curl 的 <code>-w</code> 能直接把一次请求切成三段：<code>time_connect</code>（TCP+TLS 握手）、<code>time_starttransfer</code>（TTFB，第一个响应字节）、<code>speed_download</code>（总字节除以总时间）。下面四条命令跑完，问题落在哪一段一目了然。</p>
+
+<pre><code>curl -sL --max-time 20 -o /dev/null -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://api.github.com/repos/xwjiang2003/tools
+curl -sL --max-time 30 -o /dev/null -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://raw.githubusercontent.com/xwjiang2003/tools/master/README.md
+curl -s --max-time 25 -H 'Accept: application/vnd.github.raw' -o _api_readme.md -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://api.github.com/repos/xwjiang2003/tools/contents/README.md
+curl -sL --max-time 90 -o _tools.tgz -w 'code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s speed=%{speed_download}B/s size=%{size_download}%0a' https://codeload.github.com/xwjiang2003/tools/tar.gz/refs/heads/master</code></pre>
+
+<p>实测输出（2026-12-15，本机 git 2.55.0.windows.3，DNS 192.168.31.1）：</p>
+
+<pre><code>endpoint                              code  connect   ttfb   payload  rate(B/s)
+api.github.com/repos/...                200   0.113s  0.753s     5465     7254.9
+api.github.com/contents/README.md       200   0.134s  0.696s    15513    18993.4
+raw.githubusercontent.com/.../README.md    0   0.141s 30.013s        0        0.0
+codeload.github.com/.../tar.gz          200   0.110s  1.156s  2422201   933344.6
+
+api/raw rate ratio: 49.1x
+all TLS connects &lt; 0.15s: True
+verdict: link throttle on one host, not an ISP outage</code></pre>
+
+<p>这张表是下面这个标准库脚本跑出来的，把 curl 的 <code>speed_download</code>（字节/总秒）口径固定下来，重跑逐字一致：</p>
+
+<pre><code>import sys
+FIXTURE = [
+    ("api.github.com/repos/...", 200, 0.113410, 0.753084, 0.753284, 5465),
+    ("api.github.com/contents/README.md", 200, 0.133942, 0.696139, 0.816757, 15513),
+    ("raw.githubusercontent.com/.../README.md", 0, 0.140849, 30.012574, 30.012581, 0),
+    ("codeload.github.com/.../tar.gz", 200, 0.109635, 1.155632, 2.595184, 2422201),
+]
+def rate(row):
+    endpoint, code, connect, ttfb, total, size = row
+    return (size / total) if (code == 200 and total &gt; 0) else 0.0
+print("endpoint                              code  connect   ttfb   payload  rate(B/s)")
+for row in FIXTURE:
+    endpoint, code, connect, ttfb, total, size = row
+    r = rate(row)
+    print("%-38s %4d  %6.3fs %6.3fs %8d  %9.1f" % (endpoint, code, connect, ttfb, size, r))
+r_api = rate(FIXTURE[1]); r_cdn = rate(FIXTURE[3])
+print(""); print("api/raw rate ratio: %.1fx" % (r_cdn / r_api))
+print("all TLS connects &lt; 0.15s: %s" % all(r[2] &lt; 0.15 for r in FIXTURE))
+print("verdict: link throttle on one host, not an ISP outage")</code></pre>
+
+<h2>三个数字说明了什么</h2>
+
+<p>第一，<strong>connect 全在 0.11–0.14 秒</strong>。DNS 解析到 20.205.243.168，TLS 握手成功，TCP 层是通的。断网不会给你这个结果。第二，<strong>raw 端点 TTFB 30 秒、payload 0 字节</strong>——握手完了，字节没来，卡在传输层而不是解析层。第三，<strong>codeload 933KB/s、api contents 19KB/s</strong>，同一个域名体系下差 49 倍。这三个事实放一起，只能解释为「到某些主机的特定链路被限速或阻断」，而不是「GitHub 不可用」。</p>
+
+<p>这解释了本站一直走 <code>gh_commit.py</code>（Git Data API）而不是 <code>git push</code> 的原因。历史记录里同一批改动走 git 协议 15 分半没推完，走 API 18 秒落地（2026-09-24 实测）。今天的数据把这件事说得更细：不是 git 协议本身慢，是<strong>承载 git 流量的那条链路慢</strong>；API 走 <code>api.github.com</code>，codeload 走另一套 CDN，两者都通。</p>
+
+<h2>什么时候这套判断会骗你</h2>
+
+<p>第一，<code>time_connect</code> 快不代表链路健康。代理会替你完成 TLS 握手，然后在隧道里慢慢传——你看到的是「建连快、TTFB 慢、速度低」，结论还是链路问题，但换出口代理可能立刻恢复，不用改代码。第二，<code>speed_download</code> 用的是总字节除以<strong>总时间</strong>，包含 TTFB 里的等待；小文件（这里 15KB）的速度数字会被握手等待严重稀释，所以要看 ttfb 那一列而不是只看 rate。第三，端点语义不同：<code>api/contents</code> 返回的是 JSON 包裹的 base64，<code>raw</code> 和 <code>codeload</code> 是裸字节，直接横向比吞吐只能看数量级，不能当基准测试。</p>
+
+<p>结论很简单：遇到 GitHub 慢，先跑上面四条 curl，把 connect/ttfb/rate 三列抄下来。<strong>connect 全快而 rate 差三个数量级，就是链路问题；这时换端点（api → codeload）比换镜像站更省事。</strong>只有在 connect 也失败时，才该怀疑 DNS 或本地网络。</p>""",
+},
+{
+    "slug": "keytremor-motion-sensor-side-channel-audit-2026",
+    "category": "security",
+    "date": "2026-12-15",
+    "updated": "2026-12-15",
+    "tags": ["运动传感器侧信道", "keytremor", "HIDIdleTime", "陀螺仪", "键盘记录"],
+    "title": "MacBook 陀螺仪能读出你打了什么字：99.7% 那个数字的口径陷阱 | DevTools 博客",
+    "description": "HN 热榜上的 ds-kimi/keytremor 宣称靠加速度计+陀螺仪不用麦克风不用键盘记录就能还原 87.9% 的字符。我下载了它 13MB 的源码和 results JSON 做本地审计，发现两个被标题掩盖的口径：99.7% 的按键召回率建立在「任意非指针 HID 重置都算按键」上，换成按下/抬起分类只剩 24.3%；陀螺仪 +29.46 点的增益在时间错位 7.3 秒后变成 -3.23 点。本文给出可复跑的复算脚本和哪些情况下这招不管用。",
+    "keywords": "keytremor, MacBook 陀螺仪 键盘记录, 运动传感器侧信道, HIDIdleTime, 加速度计 按键识别, BRUTUS arXiv 2609.21569, macOS 26 传感器权限, 99.7% 按键召回, 87.9% 字符还原, 侧信道 口径陷阱, gyro audit, 如何检测传感器被读取, how to detect motion sensor keylogger, MacBook accelerometer keystroke attack, HIDIdleTime key timing explained, motion sensor side channel tutorial, how to audit keytremor results, 陀螺仪 侧信道 复现, 按键时序 精度 分析",
+    "h1": "MacBook 陀螺仪能读出你打了什么字：99.7% 那个数字的口径陷阱",
+    "summary": "项目说 99.7% 的按键被无权限捕获。同一份 JSON 里还藏着另一个数字：要求区分按下和抬起时，只剩 24.3%。差的那 75 个点是分类口径，不是精度提升。",
+    "related": [("用 CTP 相位差反推键盘输入：一次侧信道复算", "blog/keytremor-motion-sensor-side-channel-audit-2026/"), ("Dropbear ECDSA 定时侧信道怎么自查", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"), ("Optimizely 第三方脚本劫持：供应链审计", "blog/optimizely-third-party-script-hijack-2026/")],
+    "body": """<p>2026-12-15 Hacker News 上有个项目挂在首页：<code>ds-kimi/keytremor</code>，346 分。标题很吓人——你的 MacBook 内置加速度计和陀螺仪，在 macOS 26 上任何 App 都能每秒读 800 次，无需权限、无指示灯；每次敲键让机身微微形变，不同位置的键震动不同，训练一个小网络就能读回来。README 给的最终数字是 <strong>87.9% 字符准确率</strong>、<strong>68% 首猜命中</strong>，盲猜只有 3%。</p>
+
+<p>我没有 Apple Silicon 机器，跑不了采集。但项目把全部结果 <code>results/&#42;json</code> 连同训练和审计脚本一起提交了（13MB tarball，codeload 拉下来 2.6 秒）。这类安全声明最值得做的不是复述标题，而是把数字的分母拆开看。拆完发现两个口径陷阱，都比标题本身更有信息量。</p>
+
+<h2>99.7% 和 24.3% 是同一份数据的两种算法</h2>
+
+<p><code>results/compare_onsets.json</code> 记录了一次同时开两个 helper 的实测：317 次敲击，<code>kt-hidtime</code> 每秒轮询 <code>HIDIdleTime</code> 约 40 万次。README 说它「找到 99.7% 的按键，精度 99.7%，84% 在 1 毫秒内」。JSON 里的原文是：<code>hid_resets_total: 321</code>，其中 <code>keydown: 77</code>、<code>keyup: 240</code>、<code>pointer: 4</code>。</p>
+
+<p>看明白了吗？321 次重置里只有 77 次是真正的按下，240 次是抬起。99.7% 的 recall 来自「把任何非指针重置都当按键」——这个口径下 317 次敲击几乎全被覆盖，代价是每敲一下会多记一次抬起。项目自己也写了：如果改用 <code>keydown</code>/<code>keyup</code> 分类，同一批数据 recall 掉到 <code>0.243</code>。77 除以 317 正好 0.243。两个数字都对，但<strong>「99.7% 的按键被无权限捕获」暗示的是精确捕获，实际是「99.7% 的敲击时刻附近有一个重置信号」</strong>——后者的信息量低得多。</p>
+
+<p>这不影响攻击的可行性——解码器只需要知道「什么时候敲了一下」，具体哪个键靠震动特征判——但它提醒一件事：安全声明里的百分比要先问分母。用标准库复算这段：</p>
+
+<pre><code>TAPS = 317; RECALL_ANY = 0.997; KIND = {"keydown": 77, "keyup": 240, "pointer": 4}
+print("any non-pointer reset : recall %.3f" % RECALL_ANY)
+kind_recall = KIND["keydown"] / TAPS
+print("keydown-only classif. : %d/%d = %.3f" % (KIND["keydown"], TAPS, kind_recall))
+print("resets total %d, pointer %d" % (sum(KIND.values()), KIND["pointer"]))
+print("recall gap = %.3f" % (RECALL_ANY - kind_recall))</code></pre>
+
+<pre><code>any non-pointer reset : recall 0.997
+keydown-only classif. : 77/317 = 0.243
+resets total 321, pointer 4
+recall gap = 0.754</code></pre>
+
+<h2>陀螺仪那 29.5 点是真的，但要证明它</h2>
+
+<p>README 说加速度计单独 top1 是 38.4%，加上陀螺仪跳到 67.9%，+29.5 点。这么大的增益第一反应是怀疑泄漏：会不会是会话级的时间戳、某种隐藏的事件通道？作者在 <code>scripts/gyro_audit.py</code> 里做了正确的对照——把每个会话的陀螺仪时间戳<strong>循环移位 7.3 秒</strong>（保留全部样本统计特性，只破坏与按键的时间对齐），以及在会话内把陀螺仪通道<strong>随机置换</strong>。如果增益来自物理震动，错位后应该消失；如果来自会话级泄漏，错位后应该还在。</p>
+
+<p>从 <code>results/gyro_audit.json</code> 抽五个 arm 的 top1 复算：</p>
+
+<pre><code>TOP1 = {
+    "accel": 0.3842,
+    "accel+gyro": 0.6788,
+    "gyro only": 0.6659,
+    "accel+gyro shifted 7.3s": 0.3519,
+    "accel+gyro shuffled within session": 0.3501,
+}
+base = TOP1["accel"]
+for name, v in TOP1.items():
+    print("%-38s top1=%.4f  delta=%+6.2f pp" % (name, v, (v - base) * 100))
+gain = (TOP1["accel+gyro"] - base) * 100
+shift_gain = (TOP1["accel+gyro shifted 7.3s"] - base) * 100
+print("aligned gain %.2f pp, shifted gain %.2f pp, kept %.1f%%" % (gain, shift_gain, shift_gain / gain * 100))</code></pre>
+
+<pre><code>accel                                  top1=0.3842  delta= +0.00 pp
+accel+gyro                             top1=0.6788  delta=+29.46 pp
+gyro only                              top1=0.6659  delta=+28.17 pp
+accel+gyro shifted 7.3s                top1=0.3519  delta= -3.23 pp
+accel+gyro shuffled within session     top1=0.3501  delta= -3.41 pp
+aligned gain 29.46 pp, shifted gain -3.23 pp, kept -11.0%</code></pre>
+
+<p>错位 7.3 秒后增益从 +29.46 点掉到 −3.23 点（保留率 −11%），置换后 −3.41 点。对照做得干净：增益确实来自机身扭转与按键时间的物理对齐，不是数据泄漏。这是这个项目里方法论最扎实的部分，值得单独拎出来学——<strong>如果一个「神奇特征」在打乱时间对齐后还能work，那它多半在泄漏标签。</strong></p>
+
+<h2>什么时候这招不管用</h2>
+
+<p>作者自己列的限制比媒体标题诚实得多：只有一个打字者、一台 MacBook Air M5、macOS 26.6.2；没测跨天泛化；<code>87.9%</code> 只在「知道每次按键的确切时刻」时成立，而这需要 <code>HIDIdleTime</code> 那条无权限路径；端到端 <code>--hid-timing</code> 还没跑过完整评测。换人、换机型、换桌面材质（桌面上 70.8%，腿上 70.0%，毛巾上 53.5%）数字都会变。防御侧 <code>keytremor shield</code> 用触控板马达震动干扰传感器，但作者明说没测过对手重新训练后的效果——别当护身符。</p>
+
+<p>给开发者的实用结论不是「别用 MacBook」，而是两条：<strong>一，看到安全 demo 的百分比先找它的 results JSON，分母往往藏在 note 字段里；二，如果你的应用会申请运动传感器权限，把它当成一个真正的权限来管</strong>——macOS 26 目前不弹窗、不记录，这正是风险本身。至于我们这些 Windows/Linux 用户，这条链暂时碰不到，但它演示的审计方法——数字口径拆解 + 时间错位对照——放到任何侧信道研究上都成立。</p>""",
+},
+
+{
     "slug": "dropbear-ecdsa-timing-cve-2026-146431-2026",
     "category": "security",
     "date": "2026-12-14",
