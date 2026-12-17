@@ -70,24 +70,9 @@
   <div class="header-actions"><button class="search-btn" id="searchBtn" type="button" title="搜索工具" aria-label="搜索工具">🔍</button>{{FEEDBACK_BTN}}{{LANGSWITCH}}<button class="theme-toggle" id="themeToggle" title="切换暗色模式">🌓</button></div>
 </header>
 
-<!-- Ad slot: top banner 970x90 / 728x90.
-     Currently empty and hidden. When an ad network is wired up, drop the `hidden`
-     attribute and replace the placeholder below with the ad code. -->
-<div class="ad-container" id="adTop" hidden>
-  <div class="ad-placeholder">
-    <span class="ad-label">SPONSORED</span>
-  </div>
-</div>
-
 <main class="main">
 <div class="page active" id="page-{{PAGE}}">
 {{TOOL}}
-</div>
-
-<div class="ad-container ad-inline" id="adInline" hidden>
-  <div class="ad-placeholder">
-    <span class="ad-label">SPONSORED</span>
-  </div>
 </div>
 
 {{SEO}}
@@ -157,7 +142,6 @@
 <script src="js/qr-decode.js"></script>
 <script src="js/gitignore.js"></script>
 <script src="js/totp.js"></script>
-<script src="js/ads.js"></script>
 <!-- ========== Analytics: self-hosted visitor counter ==========
      Replaces the flaky third-party busuanzi service (busuanzi.ibruce.info kept returning 502).
      The counter backend runs on this same server: nginx proxies /counter to a local service, so the
