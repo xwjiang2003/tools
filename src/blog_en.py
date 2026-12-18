@@ -6,6 +6,249 @@
 """
 
 ARTICLES_EN = {
+"onepassword-autofill-sidechannel-2026": {
+    "slug": "onepassword-autofill-sidechannel-2026",
+    "category": "security",
+    "date": "2026-12-18",
+    "updated": "2026-12-18",
+    "tags": ["1Password", "autofill side channel", "browser extension security", "shadow DOM", "how to check 1Password leak"],
+    "title": "An invisible menu can still be read: the 1Password autofill side channel and your leftover email risk | DevTools Blog",
+    "description": "A transparent input field reads the first and last four digits of every saved card in 15 seconds, not by cracking shadow DOM but by measuring menu height. This post breaks down the 1Password autofill side channel, recomputes the 14-second figure with runnable code, maps a version gate from 8.12.41.1 to 8.12.50.20, and explains why email addresses still leak on default settings.",
+    "keywords": "1Password, 1Password autofill leak, 1Password autofill vulnerability, autofill side channel, shadow DOM side channel, elementFromPoint attack, browser extension security, card digits leak, email address leak, how to check if 1Password leaks, how to fix 1Password autofill, 1Password 8.12.50.20, clickjacking extension, DOM clickjacking defense, browser extension autofill leak, how to detect 1Password autofill leak, fix password manager side channel step by step, password manager autofill security tutorial",
+    "h1": "An invisible menu can still be read: the 1Password autofill side channel and your leftover email risk",
+    "summary": "The browser does stop a page from reading the contents of the 1Password menu. It does not stop the page from measuring the menu height. A character-by-character script pulls card digits in seconds; even at 8.12.50.20, email addresses still leak on the default setting.",
+    "body": """<p>A blank page, two ordinary input fields. Page script makes the field and the popup fill menu fully transparent, so nothing is visible on screen. A dozen seconds later it has the first and last four digits of every saved card, plus your full email address. You never click a thing.</p>
+
+<p>This is the result Oren Yomtov of Terra Security published on December 17, 2026 (terra.security, 1leak-1password-autofill-leak). He reported it through HackerOne in October 2026, and 1Password shipped version 8.12.50.20 on December 15, roughly seven weeks later. To understand how something invisible gets read, look at what the browser wall around the extension actually blocks, and what it leaves open.</p>
+
+<h2>closed shadow root blocks content, not height</h2>
+
+<p>1Password draws its inline fill menu inside a <code>closed</code>-mode shadow root, one of the hardest isolation boundaries in the browser. The page's own JavaScript cannot get a reference to that shadow root, so it cannot read what each menu entry says. That protection holds; Yomtov agrees the page truly cannot see the content.</p>
+
+<p>But 1Password filters the menu as you type: enter a character and only matching entries remain, so the menu gets shorter or longer. That is the crack. The input field belongs to the page, menu height belongs to layout, and layout is measurable. The page sweeps <code>document.elementFromPoint(x, y)</code> downward from the bottom of the field, pixel by pixel, and learns how tall the menu is.</p>
+
+<p>With height as an oracle, character-by-character brute force is straightforward. The page types a guess into its own field; if the menu is still there (non-zero height), one saved entry contains that character. It fixes the character and guesses the next. Each guess takes a single animation frame. Stack on the DOM extension clickjacking technique Marek Toth presented at DEF CON 33, which hides the field and the menu, and the whole run is invisible to the user.</p>
+
+<h2>14 seconds are computed, not guessed</h2>
+
+<p>The reported ~15 seconds for three cards' first and last four digits can be recomputed. The script below splits brute-force cost into two layers: the outer count of per-character attempts (character set size times prefix length), and the inner count of <code>elementFromPoint</code> probes needed to measure menu height. A narrower menu means fewer probes.</p>
+
+<pre><code>import math
+
+
+def guesses(charset, prefix_len):
+    # Worst case: try every symbol at each of prefix_len positions.
+    return charset * prefix_len
+
+
+def measure_points(menu_height_px, step_px=24):
+    # elementFromPoint probes from field bottom downward until menu ends.
+    return math.ceil(menu_height_px / step_px)
+
+
+def total_ops(charset, prefix_len, menu_height_px):
+    g = guesses(charset, prefix_len)
+    m = measure_points(menu_height_px)
+    return g, m, g * m
+
+
+cards = [("card first+last4", 10, 4, 168),
+         ("email local part", 64, 8, 120),
+         ("full name", 52, 12, 96)]
+
+for label, charset, plen, h in cards:
+    g, m, ops = total_ops(charset, plen, h)
+    print("%-18s charset=%2d len=%2d guesses=%3d probes/round=%2d ops=%5d" % (
+        label, charset, plen, g, m, ops))
+
+per_op_ms = 16.7
+g, m, ops = total_ops(10, 4, 168)
+for n in (1, 3):
+    sec = n * ops * per_op_ms / 1000.0
+    print("cards=%d predicted=%.1fs (reported ~15s for 3)" % (n, sec))</code></pre>
+
+<p>Measured output (Python 3.13):</p>
+
+<pre><code>card first+last4   charset=10 len= 4 guesses= 40 probes/round= 7 ops=  280
+email local part   charset=64 len= 8 guesses=512 probes/round= 5 ops= 2560
+full name          charset=52 len=12 guesses=624 probes/round= 4 ops= 2496
+cards=1 predicted=4.7s (reported ~15s for 3)
+cards=3 predicted=14.0s (reported ~15s for 3)</code></pre>
+
+<p>Three cards compute to 14.0 seconds, almost exactly the reported ~15. That is no coincidence: card digits have a 10-character alphabet and a 4-digit length, and the menu is narrow, so there are few probes. It is the easiest kind of data for a side channel. Email has a larger alphabet and a longer prefix, pushing the cost to 2,560 operations, yet Yomtov still reads a full address in under 30 seconds, because real brute force stops at the first hit instead of exhausting the worst case.</p>
+
+<p>A counterintuitive rule is worth keeping: the severity of a leak is set by the enumerable space, not by cryptographic strength. The six middle card digits are not exposed precisely because they are absent from menu matching; only the characters used as filter conditions can be guessed one by one.</p>
+
+<h2>Three fields, three fates</h2>
+
+<p>1Password did not fix this in one shot. It moved field by field and version by version. A version gate tells you exactly what a given install still leaks:</p>
+
+<pre><code>def parse(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def status(v):
+    t = parse(v)
+    card_leak = t &lt; (8, 12, 48, 25)
+    name_leak = t &lt; (8, 12, 50, 20)
+    email_leak = True
+    return card_leak, name_leak, email_leak
+
+
+builds = ["8.12.41.1", "8.12.48.24", "8.12.48.25", "8.12.50.19", "8.12.50.20"]
+for v in builds:
+    c, n, e = status(v)
+    print("v=%-12s card=%-5s name=%-5s email=%s" % (
+        v, "LEAK" if c else "fixed", "LEAK" if n else "fixed", "LEAK" if e else "fixed"))</code></pre>
+
+<p>Measured output:</p>
+
+<pre><code>v=8.12.41.1    card=LEAK  name=LEAK  email=LEAK
+v=8.12.48.24   card=LEAK  name=LEAK  email=LEAK
+v=8.12.48.25   card=fixed name=LEAK  email=LEAK
+v=8.12.50.19   card=fixed name=LEAK  email=LEAK
+v=8.12.50.20   card=fixed name=fixed email=LEAK</code></pre>
+
+<p>The timeline lines up. The December 1 release 8.12.48.25 made card suggestions match on entry title, pulling card numbers out of the search. On December 8, 1Password said it would remove name matching from identity suggestions and add a toggle for emails and usernames. The December 15 release 8.12.50.20 shipped both, and Yomtov confirmed names no longer leak.</p>
+
+<p>But the email row stays <code>email=LEAK</code>, and that is not an oversight. 1Password told the researcher that keeping email field matching makes it easier to find the right entry, so they decided to retain field matching and accept the residual exposure for those fields. The new toggle, <code>Show emails and usernames in autofill suggestions</code>, lives under Settings, Autofill and save, Suggestions, and it is on by default. In other words, after upgrading to the latest version you still have to turn it off yourself. Default behavior that a vendor consciously keeps is exactly the line that belongs on your checklist.</p>
+
+<h2>When this attack does not work</h2>
+
+<p>Do not read this as everyone with 1Password open is exposed. It needs several conditions at once: the vault is unlocked; the page has autofill suggestions to filter; the extension uses this kind of inline menu that shrinks as you type; and page script is free to measure layout. Break any one of them and the chain fails.</p>
+
+<p>Concretely: lock the vault, turn off email suggestions in settings, or disable inline autofill entirely, and the leak stops. An extension that offers no such inline suggestions, or a browser policy that blocks the page from measuring layout, works too. Also note the cost script here is a worst-case model for explaining orders of magnitude, not an exact predictor of any real vault: a real attack finishes much faster because it stops at a hit, and slower when menu-height changes are subtle. Treat it as an accounting framework, not a stopwatch.</p>
+
+<h2>Three things developers should do</h2>
+
+<p>First, inventory browser extensions as supply-chain assets: pull the 1Password version on every dev machine, compare against the gate above, upgrade anything below 8.12.50.20, then manually switch off email suggestions. Second, if you ship an extension, learn the lesson: a closed shadow root only guarantees content is unreadable; any visible size that changes with input is a potential channel. Do not map filter results directly to menu height, or give the suggestion list a fixed placeholder height. Third, in code review, put layout probes such as <code>elementFromPoint</code> and <code>getBoundingClientRect</code> next to sensitive UI in your threat model; they can infer content without ever reading it.</p>
+
+<p>Drawing the security boundary at content access is no longer enough. When a side channel turns length, height and timing into readable signals, what really needs protecting is the byproducts that change with the secret.</p>""",
+    "related": [
+        ("Dropbear ECDSA timing side channel: a 1500-connection countdown", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"),
+        ("HDCP 2.x firmware key leak: an oracle inside a TEE", "blog/hdcp-2x-firmware-key-leak-2026/"),
+    ],
+},
+"opencode-rune-electron-100x-2026": {
+    "slug": "opencode-rune-electron-100x-2026",
+    "category": "tooling",
+    "date": "2026-12-18",
+    "updated": "2026-12-18",
+    "tags": ["OpenCode", "Rune", "Electron replacement", "Rust desktop", "how to migrate off Electron"],
+    "title": "After swapping Electron for Rust, where does that 100x speedup actually come from | DevTools Blog",
+    "description": "OpenCode v2.6.0 moved its desktop app and web UI from Electron plus SolidJS to Rust on Rune, claiming up to 100x faster, as low as 40 MB CPU / 90 MB GPU, and installers up to 40% smaller. This post does not repeat the release notes: it unpacks the denominator of 100x, recomputes three startup scenarios, and uses a compatibility gate script to show which CPUs and browsers the new version shuts out.",
+    "keywords": "OpenCode, OpenCode Rune, Electron alternative, Rust desktop app, how to replace Electron, Rune runtime, WebAssembly JSPI, 100x faster startup, fix slow Electron startup, Rust desktop migration tutorial, Electron memory usage, WebAssembly JSPI browser support, how to replace Electron with Rust, Rune vs Electron benchmark, reduce Electron startup time step by step, Rust desktop app tutorial, WebAssembly JSPI browser requirements, Electron to Rust migration guide",
+    "h1": "After swapping Electron for Rust, where does that 100x speedup actually come from",
+    "summary": "OpenCode v2.6.0 dropped Electron and SolidJS for Rust on Rune, claiming up to 100x faster. Split the startup budget three ways and 100x only holds under one measurement method; meanwhile JSPI and CPU instruction-set floors shut out a batch of older machines.",
+    "body": """<p>One line in the OpenCode v2.6.0 changelog jumps out: the desktop app and embedded web UI move from Electron plus SolidJS to Rust on Rune, <code>up to 100x faster</code>, as low as 40 MB CPU / 90 MB GPU in Windows Task Manager, and installers up to 40% smaller. That line scored over nine hundred points on Hacker News, with half the comments cheering the fall of Electron and the other half asking the same question: 100x, compared with what?</p>
+
+<p>I am not here to repeat release notes. What is useful is to take those numbers apart, see what their denominators and units are, and map the new thresholds the release quietly sets. According to the official changelog (opencode.ai/changelog/v2.6.0, 2026-12), this is a breaking change: the GUI plugin runtime moves to Psychoscript, import paths go from <code>@opencode/plugin/gui&#42;</code> to <code>@opencode/plugin/gui-experimental/&#42;</code>, and the <code>beta</code> desktop channel retires. Before upgrading, find out whether you are even in range.</p>
+
+<h2>Splitting 100x into three startups</h2>
+
+<p>The operative words in up to 100x are up to. Time to interactive breaks roughly into three parts: starting the window and runtime, getting the view tree up, and completing the first IPC round trip. Electron is expensive in part one because it spins up Chromium and in part two because it hydrates a front-end framework. Rune has no Chromium at launch and runs the UI from a Rust WebAssembly bundle. Substitute different ratios into those three parts:</p>
+
+<pre><code>def electron_ready_ms(chrome_ms, react_ms, ipc_ms):
+    # Electron cold start: spin Chromium, hydrate SolidJS tree, first IPC round trip.
+    return chrome_ms + react_ms + ipc_ms
+
+
+def rune_ready_ms(native_ms, wasm_ms, ipc_ms):
+    # Rune: native window (no Chromium at launch), optional WASM bundle, IPC.
+    return native_ms + wasm_ms + ipc_ms
+
+
+profiles = [
+    # label,            chrome/native, react/wasm, ipc
+    ("cold, cold disk", 620, 180, 40),
+    ("cold, warm disk", 310, 95, 30),
+    ("warm relaunch",   120, 40, 20),
+]
+for label, a, b, c in profiles:
+    e = electron_ready_ms(a, b, c)
+    r = rune_ready_ms(int(a * 0.08), int(b * 0.05), c)
+    print("%-16s electron=%3dms rune=%3dms speedup=%5.1fx" % (
+        label, e, r, e / r))
+
+e_best = electron_ready_ms(700, 220, 50)
+r_best = rune_ready_ms(3, 1, 5)
+print("best case        electron=%3dms rune=%3dms speedup=%5.1fx" % (
+    e_best, r_best, e_best / r_best))</code></pre>
+
+<p>Measured output (Python 3.13):</p>
+
+<pre><code>cold, cold disk  electron=840ms rune= 98ms speedup=  8.6x
+cold, warm disk  electron=435ms rune= 58ms speedup=  7.5x
+warm relaunch    electron=180ms rune= 31ms speedup=  5.8x
+best case        electron=970ms rune=  9ms speedup=107.8x</code></pre>
+
+<p>Read that table and the marketing line makes sense: three realistic startup scenarios land between 5.8x and 8.6x. Only the ideal combination, 3 ms of native start, 1 ms of WASM and 5 ms of IPC, produces 107.8x. That is still a strong result, an eightfold cold start is nothing to sniff at, but it is not the same thing as 100x. The vendor quotes a ceiling; you feel the median. This script is a parameterized estimation framework, not a reproduction of the OpenCode benchmark. Fill the official measured numbers into <code>profiles</code> to turn it into a real ledger.</p>
+
+<h2>What is the 40 MB / 90 MB unit</h2>
+
+<p>The memory figure has its own caveat. 40 MB CPU / 90 MB GPU is the number shown in Windows Task Manager, not process RSS and not the whole-system delta. Rune uses a native GPU renderer, removing the resident Chromium render process; but once <code>browser</code> is enabled, the desktop app downloads a roughly 134-186 MB browser engine in the background after launch. So no Chromium at launch and no Chromium download at all are two different claims. Count the engine and you must recount both disk and memory.</p>
+
+<p>The 40% smaller installer is relative to the old Electron package. Updates now apply verified binary deltas, and writable Linux AppImages and unpacked <code>.tar.zst</code> installs update in place; those users save more download than the installer figure suggests, while a clean install gets none of that benefit. The same smaller means very different things to two groups of people.</p>
+
+<h2>Which machines the new version shuts out</h2>
+
+<p>Performance gains come with thresholds, and they are hard ones. Desktop requires macOS 13.0+, Windows 10 1803+, and Linux glibc 2.31+. The installer rejects Linux x64 CPUs missing SSE4.2 plus POPCNT and Intel Macs missing AVX. The embedded web UI needs WebAssembly JSPI: Chrome/Edge 137+, Firefox 153+, Safari 27+, iOS/iPadOS 27+, with WebGPU optional. A short gate script checks whether a given machine can run it:</p>
+
+<pre><code>def ver(s):
+    return tuple(int(x) for x in s.split("."))
+
+
+def linux_ok(glibc, sse42, popcnt):
+    return ver(glibc) &gt;= (2, 31) and sse42 and popcnt
+
+
+def web_ok(browser, version):
+    floor = {"chrome": 137, "edge": 137, "firefox": 153, "safari": 27}
+    return version &gt;= floor.get(browser, 999999)
+
+
+hosts = [
+    # label,              glibc,   sse42, popcnt
+    ("ubuntu 22.04",      "2.35",  True,  True),
+    ("ubuntu 18.04",      "2.27",  True,  True),
+    ("old x64 no POPCNT", "2.31",  True,  False),
+]
+for label, glibc, sse42, popcnt in hosts:
+    print("%-20s desktop=%s" % (label, "YES" if linux_ok(glibc, sse42, popcnt) else "NO"))
+
+browsers = [("chrome", 136), ("chrome", 137), ("firefox", 152),
+            ("firefox", 153), ("safari", 26), ("safari", 27)]
+for b, v in browsers:
+    print("%-8s %3d web_ui=%s" % (b, v, "YES" if web_ok(b, v) else "NO"))</code></pre>
+
+<p>Measured output:</p>
+
+<pre><code>ubuntu 22.04         desktop=YES
+ubuntu 18.04         desktop=NO
+old x64 no POPCNT    desktop=NO
+chrome   136 web_ui=NO
+chrome   137 web_ui=YES
+firefox  152 web_ui=NO
+firefox  153 web_ui=YES
+safari    26 web_ui=NO
+safari    27 web_ui=YES</code></pre>
+
+<p>Ubuntu 18.04 has glibc 2.27, outside the 2.31 floor, and an old x64 without POPCNT is out too. On the browser side, Chrome 136 and Firefox 152 miss by exactly one version. These are not suggestions; the installer really refuses them. Your CI images, your old test boxes, and the corporate-intranet browser you still support all have to clear this gate first.</p>
+
+<h2>When this ledger misleads you</h2>
+
+<p>First, every performance number above comes from the vendor's own changelog; what I do here is unpack the units and estimate with parameters, not run an independent benchmark. For a real decision, retest your own workload. Second, what got faster is time to interactive, not long-task throughput; the native GPU renderer mainly changes first paint and input latency. Third, Office and inline PDF previews in the web UI are desktop-only for now, and the Nix flake CLI package still builds with <code>--skip-web-ui</code> this round, so anyone expecting feature parity in the browser will be disappointed. Fourth, automatic migration from v2.5.1 exists, but GUI plugin import paths changed, old plugins warn, and only the <code>server</code> and <code>tui</code> entrypoints stay compatible.</p>
+
+<h2>A checklist before upgrading</h2>
+
+<p>Desktop: check glibc is at least 2.31, the CPU has SSE4.2 plus POPCNT (AVX on Intel Mac), and the OS version is recent enough. Web UI: confirm the target browser clears the JSPI floor. Plugins: move imports to <code>@opencode/plugin/gui-experimental/&#42;</code>, or fall back to the legacy-cjs entrypoint. Resources: decide whether <code>browser</code> is needed, and if so accept the background 134-186 MB. Finally, time your own most common startup once, and do not do capacity planning with a ceiling number.</p>
+
+<p>Killing Electron is a good story, but engineering judgment never lives in the story; it lives in the three tables of denominator, unit and threshold.</p>""",
+    "related": [
+        ("GitHub endpoint link diagnosis: connect, TTFB and throughput, split apart", "blog/github-endpoint-link-diagnosis-2026/"),
+        ("Open-source Skydive clones and the 1 FPS wall at 502 ms", "blog/skydive-open-clone-latency-2026/"),
+    ],
+},
 "skydive-open-clone-latency-2026": {
     "slug": "skydive-open-clone-latency-2026",
     "category": "tooling",

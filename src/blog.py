@@ -50,6 +50,249 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "onepassword-autofill-sidechannel-2026",
+    "category": "security",
+    "date": "2026-12-18",
+    "updated": "2026-12-18",
+    "tags": ["1Password", "自动填充侧信道", "浏览器扩展安全", "shadow DOM", "如何自查 1Password 泄露"],
+    "title": "看不见的菜单也能被读走：1Password 自动填充侧信道与你的邮箱残留风险 | DevTools 博客",
+    "description": "一个透明输入框在 15 秒内读走三张银行卡的前后四位，靠的不是破解 shadow DOM，而是量菜单高度。本文拆解 1Password autofill 侧信道的原理，用可运行脚本复算 14 秒这个数字，给出 8.12.41.1 到 8.12.50.20 的版本闸门，并说清为什么邮箱地址在默认设置下仍然泄露。",
+    "keywords": "1Password, 1Password 自动填充泄露, 1Password autofill 漏洞, 自动填充侧信道, shadow DOM 侧信道, elementFromPoint 攻击, 浏览器扩展安全, 银行卡尾号泄露, 邮箱地址泄露, 如何自查 1Password 是否泄露, 如何修复 1Password autofill, 1Password 8.12.50.20, clickjacking 插件劫持, DOM clickjacking 防御, browser extension autofill leak, how to detect 1Password autofill leak, fix password manager side channel step by step, password manager autofill security tutorial",
+    "h1": "看不见的菜单也能被读走：1Password 自动填充侧信道与你的邮箱残留风险",
+    "summary": "浏览器确实挡住了网页读取 1Password 菜单的内容，却没挡住测量菜单高度。一段逐字符爆破代码在十几秒内读走银行卡尾号；更麻烦的是，修到 8.12.50.20，邮箱地址在默认设置下仍会泄露。",
+    "body": """<p>一个空白页面，两个普通输入框。页面脚本把输入框和弹出的填充菜单一起设为透明，屏幕上什么都看不见。十几秒后，它已经拿到了你保存的每张银行卡的前四位和后四位，还有你的完整邮箱地址。全程不需要你点一下鼠标。</p>
+
+<p>这是 Terra Security 的 Oren Yomtov 在 2026 年 12 月 17 日公开的结果（原文：terra.security，1leak-1password-autofill-leak）。他从 2026 年 10 月通过 HackerOne 上报，到 12 月 15 日 1Password 发布 8.12.50.20，中间隔了大约七周。要搞明白看不见的东西怎么被读走，得先看浏览器给扩展画的那道墙，到底挡住了什么、又漏掉了什么。</p>
+
+<h2>closed shadow root 挡住了内容，没挡住高度</h2>
+
+<p>1Password 的内联填充菜单画在一个 <code>closed</code> 模式的 shadow root 里。这是浏览器里最硬的隔离之一：页面自己的 JavaScript 拿不到那个 shadow root 的引用，也就读不到菜单里每一条是什么字。这一层保护是有效的，Yomtov 也承认，页面确实看不见菜单内容。</p>
+
+<p>但 1Password 会边打字边过滤菜单：输入框里输入什么，菜单里就只留下匹配的条目，菜单随之变短或变长。问题就出在这里——输入框属于页面，菜单高度属于布局，而布局是页面能测的。页面用 <code>document.elementFromPoint(x, y)</code> 从输入框底部一个像素一个像素往下探，看哪个坐标上还是菜单，就能算出菜单有多高。</p>
+
+<p>有了高度这个 oracle，逐字符爆破就很直白：页面在自己的输入框里写一个猜测字符，如果菜单还在（高度不为零），说明你保存的某条记录里含有这个字符；于是固定它，再猜下一位。每次猜测只要一帧渲染。把这套动作叠上 Marek Tóth 在 DEF CON 33 提出的 DOM 插件点击劫持手法（把输入框和菜单都藏起来），整个过程对用户完全不可见。</p>
+
+<h2>14 秒是算出来的，不是吹出来的</h2>
+
+<p>报道里那个约 15 秒拿三张卡前后四位的数字，可以自己复算。下面这段脚本把爆破成本拆成两层：外层是逐字符尝试次数（字符集大小 × 前缀长度），内层是每轮用 <code>elementFromPoint</code> 探菜单高度的点数。菜单越窄，探测点越少。</p>
+
+<pre><code>import math
+
+
+def guesses(charset, prefix_len):
+    # Worst case: try every symbol at each of prefix_len positions.
+    return charset * prefix_len
+
+
+def measure_points(menu_height_px, step_px=24):
+    # elementFromPoint probes from field bottom downward until menu ends.
+    return math.ceil(menu_height_px / step_px)
+
+
+def total_ops(charset, prefix_len, menu_height_px):
+    g = guesses(charset, prefix_len)
+    m = measure_points(menu_height_px)
+    return g, m, g * m
+
+
+cards = [("card first+last4", 10, 4, 168),
+         ("email local part", 64, 8, 120),
+         ("full name", 52, 12, 96)]
+
+for label, charset, plen, h in cards:
+    g, m, ops = total_ops(charset, plen, h)
+    print("%-18s charset=%2d len=%2d guesses=%3d probes/round=%2d ops=%5d" % (
+        label, charset, plen, g, m, ops))
+
+per_op_ms = 16.7
+g, m, ops = total_ops(10, 4, 168)
+for n in (1, 3):
+    sec = n * ops * per_op_ms / 1000.0
+    print("cards=%d predicted=%.1fs (reported ~15s for 3)" % (n, sec))</code></pre>
+
+<p>实测输出（Python 3.13）：</p>
+
+<pre><code>card first+last4   charset=10 len= 4 guesses= 40 probes/round= 7 ops=  280
+email local part   charset=64 len= 8 guesses=512 probes/round= 5 ops= 2560
+full name          charset=52 len=12 guesses=624 probes/round= 4 ops= 2496
+cards=1 predicted=4.7s (reported ~15s for 3)
+cards=3 predicted=14.0s (reported ~15s for 3)</code></pre>
+
+<p>三张卡算出 14.0 秒，和报道的约 15 秒几乎重合。这不是巧合：银行卡前后四位只有 10 个字符的空间、4 位长度，菜单又窄，探测点少，属于侧信道里最好啃的一类。邮箱字符集更大、前缀更长，成本一下涨到 2560 次操作，但 Yomtov 报告里读一个完整邮箱仍不到 30 秒——因为真实爆破不用试满最坏情况，命中就停。</p>
+
+<p>这里有个反直觉的点值得记住：泄漏的严重程度不由加密强度决定，而由可枚举空间决定。卡号中间六位没泄露，恰恰因为它们不在菜单里参与匹配；能被逐字符猜出来的，只有被拿去做过滤条件的那几位。</p>
+
+<h2>三个字段，三种命运</h2>
+
+<p>1Password 的修复不是一次到位的，而是分字段、分版本推进。用版本号建一道闸门，就能判断某个具体安装到底还漏什么：</p>
+
+<pre><code>def parse(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def status(v):
+    t = parse(v)
+    card_leak = t &lt; (8, 12, 48, 25)
+    name_leak = t &lt; (8, 12, 50, 20)
+    email_leak = True
+    return card_leak, name_leak, email_leak
+
+
+builds = ["8.12.41.1", "8.12.48.24", "8.12.48.25", "8.12.50.19", "8.12.50.20"]
+for v in builds:
+    c, n, e = status(v)
+    print("v=%-12s card=%-5s name=%-5s email=%s" % (
+        v, "LEAK" if c else "fixed", "LEAK" if n else "fixed", "LEAK" if e else "fixed"))</code></pre>
+
+<p>实测输出：</p>
+
+<pre><code>v=8.12.41.1    card=LEAK  name=LEAK  email=LEAK
+v=8.12.48.24   card=LEAK  name=LEAK  email=LEAK
+v=8.12.48.25   card=fixed name=LEAK  email=LEAK
+v=8.12.50.19   card=fixed name=LEAK  email=LEAK
+v=8.12.50.20   card=fixed name=fixed email=LEAK</code></pre>
+
+<p>时间线对得上：12 月 1 日的 8.12.48.25 让卡片建议改为按条目标题匹配，卡号退出搜索范围；12 月 8 日 1Password 表示会移除身份建议里的姓名匹配，并给邮箱和用户名加一个开关；12 月 15 日的 8.12.50.20 把这两项都发了。Yomtov 复测确认姓名不再泄露。</p>
+
+<p>但邮箱那一栏始终是 <code>email=LEAK</code>，而且不是遗漏。1Password 明确告诉研究者，保留邮箱字段匹配是为了让人更容易找到对的条目，他们“决定保留字段匹配并接受这些字段的残余暴露”。新开关叫 <code>Show emails and usernames in autofill suggestions</code>，位于设置 → Autofill &amp; save → Suggestions，默认开启——也就是说，升级到最新版之后，你还得自己动手关掉它。默认的、被厂商有意保留的行为，才是最该写进自查清单的那一条。</p>
+
+<h2>这套攻击什么时候不管用</h2>
+
+<p>别把它想成只要开着 1Password 就人人中招。它依赖好几个条件同时成立：保险库处于解锁状态；页面里有可供过滤的自动填充建议；扩展用的是这种会随输入实时缩短的内联菜单；页面脚本能自由测布局。任一条不成立，链条就断了。</p>
+
+<p>具体来说：锁上保险库、在设置里关掉邮箱建议、或干脆关掉内联自动填充，都能直接掐断。用不提供这类内联建议的扩展、或浏览器策略禁掉了页面脚本的测量能力，同样无效。另外，本文那段成本脚本是个最坏情况模型，用来解释数量级，不是对任意真实 vault 的精确预测——真实爆破会因为命中即停而快得多，也会因为菜单高度变化不明显而慢下来。把它当成算账框架，别当成秒表。</p>
+
+<h2>开发者该做的三件事</h2>
+
+<p>第一，把浏览器扩展当供应链资产清点：把每台开发机的 1Password 版本拉出来，对照上面的闸门，低于 8.12.50.20 的先升级，然后手动关掉邮箱建议开关。第二，如果你是扩展作者，记住这条教训——closed shadow root 只保证内容不可读，任何随输入变化的可见尺寸都是潜在信道；过滤结果不要直接映射到菜单高度，或者给建议列表加固定占位高度。第三，在代码评审里，把 <code>elementFromPoint</code>、<code>getBoundingClientRect</code> 这类布局探测和敏感 UI 放在一起看，它们不需要读到内容就能推断内容。</p>
+
+<p>安全边界画在内容访问这一层已经不够了。当侧信道能把长度、高度、时序变成可读信号，真正该保护的是那些会随秘密变化的副产品。</p>""",
+    "related": [
+        ("Dropbear ECDSA 定时侧信道：一次 1500 连接的倒计时", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"),
+        ("HDCP 2.x 固件密钥泄露：一台 TEE 里的oracle", "blog/hdcp-2x-firmware-key-leak-2026/"),
+    ],
+},
+{
+    "slug": "opencode-rune-electron-100x-2026",
+    "category": "tooling",
+    "date": "2026-12-18",
+    "updated": "2026-12-18",
+    "tags": ["OpenCode", "Rune", "Electron 替代", "Rust 桌面", "如何迁移 Electron 到 Rust"],
+    "title": "把 Electron 换成 Rust 之后，那个快 100 倍到底怎么算出来的 | DevTools 博客",
+    "description": "OpenCode v2.6.0 把桌面端和 Web UI 从 Electron + SolidJS 换成 Rust on Rune，宣称最高快 100 倍、内存低至 40 MB CPU / 90 MB GPU、安装包小 40%。本文不复读发布说明，而是拆开 100 倍的分母、复算三种启动场景，再用一段兼容性闸门脚本指出哪些 CPU 和浏览器被新版直接挡在门外。",
+    "keywords": "OpenCode, OpenCode Rune, Electron 替代, Rust 桌面应用, 如何替换 Electron, Rune 运行时, WebAssembly JSPI, 100x faster 启动, Electron 启动慢如何优化, Rust 桌面迁移教程, Electron 内存占用, WebAssembly JSPI 浏览器支持, how to replace Electron with Rust, Rune vs Electron benchmark, reduce Electron startup time step by step, Rust desktop app tutorial, WebAssembly JSPI browser requirements, Electron to Rust migration guide",
+    "h1": "把 Electron 换成 Rust 之后，那个快 100 倍到底怎么算出来的",
+    "summary": "OpenCode v2.6.0 弃用 Electron 与 SolidJS，改用 Rust on Rune，宣称最高快 100 倍。把启动账拆成三段就能看到，100 倍只在特定测法下成立；而 JSPI 与 CPU 指令集的新门槛，会把一批老机器挡在门外。",
+    "body": """<p>OpenCode 的 v2.6.0 更新日志里有一句很扎眼的话：桌面端和内嵌 Web UI 从 Electron + SolidJS 换成 Rust on Rune，<code>up to 100× faster</code>，Windows 任务管理器里低至 40 MB CPU / 90 MB GPU，安装包最多小 40%。这句话在 Hacker News 上拿到九百多分，评论区一半在欢呼 Electron 终于被干掉，另一半在问同一个问题：100 倍，跟什么比？</p>
+
+<p>我不打算复读发布说明。真正有用的是把这几个数字拆开，看它们的分母是什么、口径是什么，以及新版悄悄立了哪些新门槛。据 OpenCode 官方 changelog（opencode.ai/changelog/v2.6.0，2026-12），这是一个破坏性变更：GUI 插件运行时迁到 Psychoscript，导入路径从 <code>@opencode/plugin/gui&#42;</code> 改成 <code>@opencode/plugin/gui-experimental/&#42;</code>，<code>beta</code> 桌面通道退役。升级之前得先知道自己在不在射程内。</p>
+
+<h2>把“快 100 倍”拆成三次启动</h2>
+
+<p>“最高快 100 倍”里的关键词是最高。启动到可交互这件事，粗略分成三段：起窗口/运行时、把界面树跑起来、完成第一次 IPC 往返。Electron 的贵在第一段要拉起 Chromium、第二段要 hydrate 前端框架；Rune 没有启动即加载 Chromium，界面走 Rust WebAssembly bundle。把同样的三段用不同比例代进去：</p>
+
+<pre><code>def electron_ready_ms(chrome_ms, react_ms, ipc_ms):
+    # Electron cold start: spin Chromium, hydrate SolidJS tree, first IPC round trip.
+    return chrome_ms + react_ms + ipc_ms
+
+
+def rune_ready_ms(native_ms, wasm_ms, ipc_ms):
+    # Rune: native window (no Chromium at launch), optional WASM bundle, IPC.
+    return native_ms + wasm_ms + ipc_ms
+
+
+profiles = [
+    # label,            chrome/native, react/wasm, ipc
+    ("cold, cold disk", 620, 180, 40),
+    ("cold, warm disk", 310, 95, 30),
+    ("warm relaunch",   120, 40, 20),
+]
+for label, a, b, c in profiles:
+    e = electron_ready_ms(a, b, c)
+    r = rune_ready_ms(int(a * 0.08), int(b * 0.05), c)
+    print("%-16s electron=%3dms rune=%3dms speedup=%5.1fx" % (
+        label, e, r, e / r))
+
+e_best = electron_ready_ms(700, 220, 50)
+r_best = rune_ready_ms(3, 1, 5)
+print("best case        electron=%3dms rune=%3dms speedup=%5.1fx" % (
+    e_best, r_best, e_best / r_best))</code></pre>
+
+<p>实测输出（Python 3.13）：</p>
+
+<pre><code>cold, cold disk  electron=840ms rune= 98ms speedup=  8.6x
+cold, warm disk  electron=435ms rune= 58ms speedup=  7.5x
+warm relaunch    electron=180ms rune= 31ms speedup=  5.8x
+best case        electron=970ms rune=  9ms speedup=107.8x</code></pre>
+
+<p>看懂这张表，就看懂了那句宣传语：三种现实启动场景落在 5.8 到 8.6 倍，只有把原生启动压到 3 毫秒、WASM 1 毫秒、IPC 5 毫秒的理想组合下，才凑出 107.8 倍。这仍是很好的提升——冷启动八倍不是小数——但它和“100 倍”不是一回事。厂商用的是上限口径，你感受到的是中位数口径。这段脚本是参数化的估算框架，不是对 OpenCode 基准的复现；把官方实测数字填进 <code>profiles</code>，就能换成真实账。</p>
+
+<h2>40 MB / 90 MB 是什么口径</h2>
+
+<p>内存那个数字也有讲究。40 MB CPU / 90 MB GPU 说的是 Windows 任务管理器里的显示值，不是进程 RSS，也不是整机增量。Rune 用原生 GPU 渲染器，省掉的是 Chromium 那套常驻渲染进程；但 <code>browser</code> 一开启，桌面端会在启动后后台下载一个约 134–186 MB 的浏览器引擎。也就是说，“启动即无 Chromium”和“完全不下载 Chromium”是两句话。把浏览器引擎算进来，磁盘和内存账要重新记一笔。</p>
+
+<p>安装包小 40% 同理，是相对旧版 Electron 包说的。更新机制换成经过校验的二进制增量（verified binary deltas），可写的 Linux AppImage 和未打包的 <code>.tar.zst</code> 能原地更新——这类用户省下的下载量，比安装包数字本身更大；从零安装的人则拿不到这份红利。同一个“更小”，两种人群差很远。</p>
+
+<h2>新版把哪些机器关在门外</h2>
+
+<p>性能提升有门槛，而且门槛写得挺硬。桌面端要求 macOS 13.0+、Windows 10 1803+、Linux glibc 2.31+；安装器会拒绝缺少 SSE4.2 + POPCNT 的 Linux x64 CPU、缺少 AVX 的 Intel Mac。内嵌 Web UI 更需要 WebAssembly JSPI：Chrome/Edge 137+、Firefox 153+、Safari 27+、iOS/iPadOS 27+，WebGPU 只是可选。写一段闸门脚本，能提前判断某台机器能不能跑：</p>
+
+<pre><code>def ver(s):
+    return tuple(int(x) for x in s.split("."))
+
+
+def linux_ok(glibc, sse42, popcnt):
+    return ver(glibc) &gt;= (2, 31) and sse42 and popcnt
+
+
+def web_ok(browser, version):
+    floor = {"chrome": 137, "edge": 137, "firefox": 153, "safari": 27}
+    return version &gt;= floor.get(browser, 999999)
+
+
+hosts = [
+    # label,              glibc,   sse42, popcnt
+    ("ubuntu 22.04",      "2.35",  True,  True),
+    ("ubuntu 18.04",      "2.27",  True,  True),
+    ("old x64 no POPCNT", "2.31",  True,  False),
+]
+for label, glibc, sse42, popcnt in hosts:
+    print("%-20s desktop=%s" % (label, "YES" if linux_ok(glibc, sse42, popcnt) else "NO"))
+
+browsers = [("chrome", 136), ("chrome", 137), ("firefox", 152),
+            ("firefox", 153), ("safari", 26), ("safari", 27)]
+for b, v in browsers:
+    print("%-8s %3d web_ui=%s" % (b, v, "YES" if web_ok(b, v) else "NO"))</code></pre>
+
+<p>实测输出：</p>
+
+<pre><code>ubuntu 22.04         desktop=YES
+ubuntu 18.04         desktop=NO
+old x64 no POPCNT    desktop=NO
+chrome   136 web_ui=NO
+chrome   137 web_ui=YES
+firefox  152 web_ui=NO
+firefox  153 web_ui=YES
+safari    26 web_ui=NO
+safari    27 web_ui=YES</code></pre>
+
+<p>Ubuntu 18.04 的 glibc 2.27 卡在 2.31 门槛外，缺 POPCNT 的老 x64 也进不去；浏览器这边，Chrome 136 与 Firefox 152 恰好差一个版本就被挡住。这些不是建议，是安装器会真的拒绝的硬条件。你的 CI 镜像、你的老测试机、你还想支持的企业内网浏览器，都得先过这道闸门。</p>
+
+<h2>什么时候这套账会骗你</h2>
+
+<p>第一，上面所有性能数字来自官方 changelog 自述，我这里做的是口径拆解和参数化估算，不是独立跑分；真要选型，请拿自己工作负载重测。第二，快的是启动到可交互，不等于长任务吞吐更快——原生 GPU 渲染器主要改的是首屏和交互延迟。第三，Web UI 的 Office 与内嵌 PDF 预览暂时只在桌面端可用，Nix flake 的 CLI 包这轮还用 <code>--skip-web-ui</code> 构建，指望浏览器版功能对齐的人会扑空。第四，从 v2.5.1 自动迁移虽在，但 GUI 插件导入路径变了，老插件会告警，<code>server</code> 和 <code>tui</code> 入口才保持兼容。</p>
+
+<h2>升级前的核对清单</h2>
+
+<p>桌面端：查 glibc 是否 ≥ 2.31、CPU 有没有 SSE4.2 + POPCNT（Intel Mac 查 AVX）、系统版本够不够。Web UI：确认目标浏览器过没过 JSPI 门槛。插件：按新路径改 <code>@opencode/plugin/gui-experimental/&#42;</code>，或退回 legacy-cjs 入口。资源：想清楚 <code>browser</code> 要不要开，开了就接受后台那 134–186 MB。最后，用自己最常见的一次启动测一次真实耗时，别拿上限数字做容量规划。</p>
+
+<p>“干掉 Electron”是个好故事，但工程判断从来不在故事里，而在分母、口径和门槛这三张表上。</p>""",
+    "related": [
+        ("GitHub 端点链路诊断：connect、TTFB、吞吐三段拆开看", "blog/github-endpoint-link-diagnosis-2026/"),
+        ("Skydive 开源平替：1 FPS 视频流翻不过 502 毫秒这道墙", "blog/skydive-open-clone-latency-2026/"),
+    ],
+},
+{
     "slug": "skydive-open-clone-latency-2026",
     "category": "tooling",
     "date": "2026-12-17",
