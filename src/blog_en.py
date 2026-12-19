@@ -6,6 +6,190 @@
 """
 
 ARTICLES_EN = {
+"redis-ci-signing-key-rotation-2026": {
+    "slug": "redis-ci-signing-key-rotation-2026",
+    "category": "security",
+    "date": "2026-12-19",
+    "updated": "2026-12-19",
+    "tags": ["Redis", "CI secret leak", "supply chain", "how to audit GitHub Actions secrets"],
+    "title": "apt-get update started failing with NO_PUBKEY after the keys changed: a Redis CI leak postmortem | DevTools Blog",
+    "description": "On December 14, 2026, two Redis engineers' GitHub accounts were taken over and 27 commits carrying toJSON(secrets) flashed across nine repos before being deleted. On December 16 Redis rotated its APT signing key and downstream CI started reporting NO_PUBKEY. This post recomputes the 1.8-commits-per-minute cadence with runnable code, shows how to audit your CI secret surface, and explains why the fifteen minutes between 18:45 and 19:00 matter more than any single lost key.",
+    "keywords": "Redis GitHub breach, Redis signing key rotation, toJSON(secrets), GitHub Actions secret leak, NO_PUBKEY, apt-get update failure, how to fix NO_PUBKEY, CI secrets leak audit, supply chain attack 2026, how to check leaked GitHub token, APT signing key, AWS KMS signing, Redis security incident 2026, GitHub Actions hardening tutorial, how to audit workflow permissions, Redis package verification, GitHub account takeover response, crates.io token leak, how to detect CI secret leak, how to fix NO_PUBKEY step by step, GitHub Actions security audit tutorial",
+    "h1": "apt-get update started failing with NO_PUBKEY after the keys changed: a Redis CI leak postmortem",
+    "summary": "In fifteen minutes on December 14, two stolen GitHub accounts pushed 27 secret-dumping commits across nine repos. On December 16 Redis rotated its signing key and downstream started reporting NO_PUBKEY. The real failure was not a lost key but a build environment that held the signing private key while remaining reachable by an ordinary engineer's push access.",
+    "body": """<p>On December 17, a pile of CI pipelines unrelated to Redis started failing with <code>NO_PUBKEY</code>. It looked like a broken mirror. In fact Redis had replaced its Open Source signing key at 18:00 UTC on December 16, issuing a fresh APT key and a fresh RPM key, moving the private material into AWS KMS so it no longer sat on any CI runner. The old public key could not verify the new signature, and that error is the message you saw.</p>
+
+<p>The rotation was forced. In its December 16 security update Redis confirmed that on the 13th an attacker got into a third-party service used to manage test results and read credentials stored there; on the 14th, using stolen GitHub tokens for two engineers, the attacker pushed 27 commits to at least nine public repositories, deleting branches after each push. (Redis security update 2026-12-16; Aikido 2026-12-16; KnoxCall 2026-12-18)</p>
+
+<h2>What was inside the deleted branches</h2>
+
+<p>The malicious workflow Aikido published is about twenty lines. The key line stuffs the result of <code>toJSON(secrets)</code> into an environment variable, hex-dumps it into the job log with <code>od -An -v -tx1</code>, and folds it into fixed-width chunks with <code>fold -w 500</code>. A later version base64-encoded the secrets and used the job token to write them back to the branch as <code>i27620-secret-dump-&lt;run_id&gt;-&lt;job&gt;.txt</code>.</p>
+
+<p>That is what separates this from an ordinary key leak. A leaked API key in a repo can be caught by scanning a diff. Here no secret ever appeared in a diff: the attacker inherited the engineer's own push rights, picked a low-traffic window, pushed, and deleted the branch minutes later, so it looked like a normal commit. A secret scanner is blind to this because there is no secret sitting in the diff to find. The assumption that failed was this: a build environment that can hold a signing private key must not be reachable by an ordinary engineer's push access.</p>
+
+<p>The blast radius was wider than expected. In the public repos the workflow could reach every CI/CD secret visible to the job: AWS and EC2 credentials, two GitHub App private keys, the crates.io token that publishes <code>jsonpath_rs</code>, and OpenAI and Claude Code tokens. The attacker also copied 8.4 MB of backup data from 26 entry-level Redis Cloud databases. Redis has not confirmed that the signing key itself was read, but rotated it anyway. When you cannot prove a key was not read, rotating is the only defensible move.</p>
+
+<h2>27 commits in 15 minutes: a script, not a person</h2>
+
+<p>Put the window and the commit count from Aikido's timeline into a script, and turn the workflow's tells into a reusable audit rule:</p>
+
+<pre><code>import os
+from datetime import datetime, timezone
+
+# Replace FIXTURES with files you read from os.listdir(".github/workflows") in your own repo
+FIXTURES = {
+    "i27620-secret-audit.yml": [
+        "on: push",
+        "  branches: [i27620-secret-audit-20261215]",
+        "env: SJ = toJSON(secrets)",
+        "run: printf SJ | od -An -v -tx1 | fold -w 500",
+        "permissions: contents: read",
+    ],
+    "ci.yml": [
+        "on: pull_request",
+        "run: go test ./...",
+        "permissions: contents: read",
+    ],
+}
+
+RULES = [
+    ("toJSON(secrets)", "dump-all-secrets"),
+    ("od -An", "hex-encode-bypass"),
+    ("fold -w", "log-chunking"),
+    ("i27620", "attacker-branch"),
+]
+
+def scan(lines):
+    return sorted({tag for text in lines for needle, tag in RULES if needle in text})
+
+for name, lines in FIXTURES.items():
+    hits = scan(lines)
+    print(name, "-&gt;", "CLEAN" if not hits else ",".join(hits))
+
+start = datetime(2026, 12, 14, 18, 45, tzinfo=timezone.utc)
+end = datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc)
+mins = (end - start).total_seconds() / 60
+print("window_min:", int(mins), "commits:", 27, "rate_per_min:", round(27 / mins, 2))
+</code></pre>
+
+<pre><code>i27620-secret-audit.yml -&gt; attacker-branch,dump-all-secrets,hex-encode-bypass,log-chunking
+ci.yml -&gt; CLEAN
+window_min: 15 commits: 27 rate_per_min: 1.8
+</code></pre>
+
+<p>1.8 commits per minute, across nine repos, with the two accounts' timestamps interlocking at the second level: nobody was typing this, a script ran to completion. The second detail is worth remembering. The hex-dump version printed secrets straight into a public job log; the write-back version failed because its first iteration forgot to set the target branch, and was fixed five minutes later. The fastest way to find that bug is to watch a failed run. The attacker clearly did.</p>
+
+<h2>When this check does not help</h2>
+
+<p>Do not treat the script above as a charm. It only matches literal strings; an attacker who changes the encoding, splits the payload across two workflows, or pulls secrets straight from an <code>environment:</code> block walks past it.</p>
+
+<ul>
+<li><strong>"No tampered release found" is not a cryptographic guarantee.</strong>Redis's conclusion comes from log review. A bad package signed with a leaked key looks legitimate at every downstream verification point. A log review narrows the range; it cannot prove absence.</li>
+<li><strong>Pinning to pre-December-14 versions only stops the bleeding.</strong>Aikido's advice is to suspend automatic upgrades and contact Redis Support to reconcile versions. If you never rehearsed a restore, the "old version" in your hands may not be the artifact you think it is.</li>
+<li><strong>Rotating keys does not fix account takeover.</strong>Moving the private key into KMS so it never lands on a runner is correct. But the attacker held an engineer's GitHub token and could equally push a workflow that calls the KMS signing endpoint. What needs a second check is the act of pushing a workflow at all.</li>
+<li><strong>This is the third such incident this month.</strong>On December 5 two HashiCorp bot accounts were used to push secret-stealing workflows; on December 15 bex-co/bex wrote production credentials into public GitHub Actions logs. Three different entry points, one ending state: a CI job with write access reached a secret someone wanted.</li>
+</ul>
+
+<h2>Three things to do today</h2>
+
+<ol>
+<li>Inventory every workflow for whole-slate references such as <code>toJSON(secrets)</code> and <code>env: *secrets*</code>, plus jobs triggered by <code>pull_request_target</code>. Replace "every secret the job can see" with "the one secret this job needs".</li>
+<li>Move signing and release powers out of reach of "anyone who can push a workflow": a separate environment, required reviewers, or entirely outside CI.</li>
+<li>If you install from packages.redis.io, delete the old key and add the new one before the next apt-get update, instead of letting NO_PUBKEY teach you. Then confirm signature verification was not quietly switched off in the process.</li>
+</ol>
+
+<p>The most telling line in the whole episode came from Aikido itself: their own product would not have stopped an attacker reaching a build environment's signing key, because that is a CI isolation problem, not a runtime key problem. Drawing the boundary correctly beats buying another layer of tooling.</p>""",
+    "related": [
+        ("Dropbear ECDSA timing side channel: a 1500-connection countdown", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"),
+        ("HDCP 2.x firmware key leak: an oracle inside a TEE", "blog/hdcp-2x-firmware-key-leak-2026/"),
+        ("The 1Password autofill side channel: an invisible menu can still be read", "blog/onepassword-autofill-sidechannel-2026/"),
+    ],
+},
+"mcp-v290-quadratic-read-2026": {
+    "slug": "mcp-v290-quadratic-read-2026",
+    "category": "tooling",
+    "date": "2026-12-19",
+    "updated": "2026-12-19",
+    "tags": ["MCP", "filesystem server", "quadratic complexity", "how to upgrade MCP servers"],
+    "title": "head:3 read 8 MiB and took 35 seconds: the quadratic trap in the MCP filesystem server and the upgrade gotcha | DevTools Blog",
+    "description": "MCP reference servers v2.9.0 fixed two problems: read_text_file's head/tail was O(n2), taking 35 seconds on an 8 MiB single-line file, and git_remote returned tokens from ext:: remotes to the model verbatim. This post recomputes the 4096.5x byte-visit gap and a 0.55-second 1 MiB projection with runnable code, and explains why npm will never upgrade you to 2.5.0.",
+    "keywords": "MCP servers v2.9.0, MCP filesystem read_text_file head tail slow, quadratic complexity O(n2) file read, GHSA-rppc-7pwm-qf4p, GHSA-3vc8-qc33-7g2j, mcp-server-git ext:: credential leak, MCP tool token leak fix, npm 2.5.0 upgrade trap, how to check MCP server version, server-filesystem 2.5.0 install tutorial, MCP security audit, agent tool argument injection, MCP ext remote redaction, 8 MiB file read 35 seconds, MCP performance optimization step by step, how to fix MCP filesystem quadratic read, how to upgrade MCP server date version, mcp-server-git credential leak fix tutorial, npm semver CalVer upgrade guide, MCP server security audit checklist",
+    "h1": "head:3 read 8 MiB and took 35 seconds: the quadratic trap in the MCP filesystem server and the upgrade gotcha",
+    "summary": "Before v2.9.0, read_text_file's head/tail rescanned every byte it had already read after each 1 KiB chunk, and ext:: remotes escaped redaction because a shell command is not a URL. Both patches are small, but the second hides an npm ordering trap: 2.5.0 sorts below 2026.x, so your package manager will never offer the upgrade.",
+    "body": """<p><code>head: 3</code> took about 35 seconds on an 8 MiB text file with no line breaks, pinning the CPU. The disk was fine and no model was thinking: an MCP tool was rescanning bytes it had already read. The December 18, 2026 release of modelcontextprotocol/servers, v2.9.0, fixed it, along with a subtler one: the Git server's <code>ext::</code> remote returned a command line containing a token to the model verbatim.</p>
+
+<p>Both bugs are embarrassingly small. Both are worth taking apart.</p>
+
+<h2>Why head is quadratic</h2>
+
+<p>GHSA-rppc-7pwm-qf4p affects <code>@modelcontextprotocol/server-filesystem</code> through 2.4.3 and is fixed in 2.5.0. The advisory is specific: <code>head</code>, after every 1 KiB read, scanned everything read so far for a line break; <code>tail</code> inserted each 1 KiB chunk at the front of a list. Any file with one very long line, or no line breaks at all, degrades both to O(n2). Eight MiB on a single line is 35 seconds.</p>
+
+<p>Model both implementations as byte-visit counts, and fold in the npm version-ordering trap:</p>
+
+<pre><code>import time
+
+# model the two head/tail implementations from GHSA-rppc-7pwm-qf4p
+def cost_quadratic(size_bytes, chunk=1024):
+    steps = 0
+    read = 0
+    while read &lt; size_bytes:
+        read = min(read + chunk, size_bytes)
+        steps += read  # rescan all bytes read so far
+    return steps
+
+def cost_linear(size_bytes, chunk=64 * 1024):
+    return size_bytes  # each byte inspected once
+
+size = 8 * 1024 * 1024
+q = cost_quadratic(size)
+l = cost_linear(size)
+print("8 MiB head:3 -&gt; old byte-visits:", q, "new byte-visits:", l, "ratio:", round(q / l, 1))
+
+seconds_8m = 35.0
+per_visit = seconds_8m / q
+size_1m = 1 * 1024 * 1024
+q1 = cost_quadratic(size_1m)
+print("implied seconds for 1 MiB:", round(q1 * per_visit, 2))
+
+def sorts_below(a, b):
+    return tuple(int(x) for x in a.split(".")) &lt; tuple(int(x) for x in b.split("."))
+
+print("2.5.0 &lt; 2026.11.18 in npm semver:", sorts_below("2.5.0", "2026.11.18"))
+</code></pre>
+
+<pre><code>8 MiB head:3 -&gt; old byte-visits: 34363932672 new byte-visits: 8388608 ratio: 4096.5
+implied seconds for 1 MiB: 0.55
+2.5.0 &lt; 2026.11.18 in npm semver: True
+</code></pre>
+
+<p>34.4 billion byte visits versus 8.4 million: a 4096.5x gap. Back out a per-visit cost from 35 seconds at 8 MiB and 1 MiB needs 0.55 seconds, except this is quadratic, so doubling the file quadruples the time rather than adding a little. The fixed version reads 64 KiB chunks and inspects each once, returns the same result, and puts the complexity back to linear.</p>
+
+<h2>Why the ext:: line hands a token to the model</h2>
+
+<p>GHSA-3vc8-qc33-7g2j affects <code>mcp-server-git</code> from 2026.11.4 through 2026.12.11 and is fixed in 2026.12.18. The old redaction logic only handled the URL after a <code>&lt;transport&gt;::</code> prefix: check whether it is a URL, then strip credentials. The problem is that what follows <code>ext::</code> is not a URL but a shell command, for example <code>ext::sh -c 'git ls-remote https://user:token@host/repo'</code>. The URL pattern does not match, so the whole command line, token included, was returned to the model as the remote address.</p>
+
+<p>The patch does two things: an address after <code>::</code> that is not a URL is shown as <code>&lt;transport&gt;::&lt;redacted&gt;</code>, and scheme-relative addresses such as <code>//user:token@host/...</code> are redacted like URLs. Note that this fixes the <strong>disclosure surface</strong>, not the execution surface: who configured that remote and whether the command runs is a separate question.</p>
+
+<h2>The version trap: the fix shipped, but your package manager will not tell you</h2>
+
+<p>The TypeScript servers moved from date versions (2025.x, 2026.x) to semantic versions starting at 1.0.0; the filesystem server went straight to 2.5.0. Under npm semver ordering, 2.5.0 sorts below every 2025.x and 2026.x release. The last line of the script above prints True for exactly that reason. If you are on a date version, <code>npm update</code> will not offer 2.5.0 as an upgrade. You have to install it explicitly with <code>npm install @modelcontextprotocol/server-filesystem@2.5.0</code>. The output of that command depends on your npm setup, so no fake transcript is printed here. What you actually need to confirm is that <code>npm ls</code> shows 2.5.0, not that the command exited without an error.</p>
+
+<h2>When this does not help</h2>
+
+<ul>
+<li><strong>0.55 seconds is a model, not a benchmark.</strong>It assumes constant cost per byte visit. Real JS engines reshape the curve with branch prediction, string representation, and GC. If you need a number, run an 8 MiB single-line file yourself instead of quoting this projection.</li>
+<li><strong>Linear is not the same as fast.</strong>64 KiB chunks remove the quadratic term, but <code>tail</code> on a huge file still has to read the whole thing. For a file that is already hundreds of megabytes, linear is still measured in seconds.</li>
+<li><strong>Redaction only covers the text returned to the model.</strong>The token no longer appears in tool output, but the <code>.git/config</code> holding that <code>ext::</code> remote is still on disk, and anyone who can read that file can still get it.</li>
+<li><strong>2.5.0 has its own known issue.</strong>In the same release, server-everything with two or more principals in <code>MCP_AUTH_TOKENS</code> lets a caller holding another principal's <code>Mcp-Session-Id</code> use or end that older session. Maintainers rate it non-urgent; the workaround is one principal per instance until v2.10.0.</li>
+</ul>
+
+<p>One older sibling bug is worth remembering alongside these: GHSA-f33v-89w7-f9vc, disclosed November 27, 2026, let <code>repo_path</code> expand environment variables, so passing <code>$DEMO_SECRET</code> as a path made the error message print that variable's value. All three bugs reduce to one sentence: the model chooses the arguments, and every convenience feature in the stack that "helpfully expands" something hands text control to whoever can write the prompt.</p>""",
+    "related": [
+        ("ty 1.0: a 24x faster Python type checker and 14 conformance false positives", "blog/ty-1.0-python-type-checker-2026/"),
+        ("Harness tax: eight harnesses on one checkpoint, a 57% token gap", "blog/harness-tax-agent-efficiency-2026/"),
+        ("GitHub endpoint diagnosis: 15 minutes of git push versus 18 seconds of API", "blog/github-endpoint-link-diagnosis-2026/"),
+    ],
+},
 "onepassword-autofill-sidechannel-2026": {
     "slug": "onepassword-autofill-sidechannel-2026",
     "category": "security",

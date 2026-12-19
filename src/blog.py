@@ -50,6 +50,190 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "redis-ci-signing-key-rotation-2026",
+    "category": "security",
+    "date": "2026-12-19",
+    "updated": "2026-12-19",
+    "tags": ["Redis", "CI 密钥泄露", "供应链安全", "如何自查 GitHub Actions 泄露"],
+    "title": "公钥被换掉后，apt-get update 全报 NO_PUBKEY：Redis CI 泄露事件复盘 | DevTools 博客",
+    "description": "2026 年 12 月 14 日，两名 Redis 工程师的 GitHub 账号被接管，27 个含 toJSON(secrets) 的提交在 9 个仓库里闪现又被删。12 月 16 日 Redis 轮换 APT 签名密钥，下游 CI 集体报 NO_PUBKEY。本文用可运行脚本复算 1.8 次提交每分钟的节奏，给出 CI 泄密面清点方法，并说清为什么 18:45 到 19:00 这十五分钟比丢一把密钥更值得警惕。",
+    "keywords": "Redis GitHub 泄露, Redis 签名密钥轮换, toJSON(secrets), GitHub Actions 泄密, NO_PUBKEY, apt-get update 失败, 如何修复 NO_PUBKEY, CI secrets 泄露自查, 供应链攻击 2026, 如何检查 GitHub token 泄露, APT 签名密钥, AWS KMS 签名, Redis 安全事件 2026, GitHub Actions 加固教程, 如何审计 workflow 权限, Redis 安装包验证, GitHub 账号被接管怎么办, crates.io token 泄露, how to detect CI secret leak, how to fix NO_PUBKEY step by step, GitHub Actions security audit tutorial",
+    "h1": "公钥被换掉后，apt-get update 全报 NO_PUBKEY：Redis CI 泄露事件复盘",
+    "summary": "12 月 14 日的 15 分钟里，两个被盗 GitHub 账号在 9 个仓库推了 27 个窃密提交；12 月 16 日 Redis 轮换签名密钥，下游开始报 NO_PUBKEY。真正的问题不是哪把钥匙丢了，而是构建环境同时握着签名私钥和可被普通工程师账号触达的写权限。",
+    "body": """<p>12 月 17 日，一堆和 Redis 无关的 CI 流水线开始报 <code>NO_PUBKEY</code>。起初看起来像镜像坏了。实际上是 Redis 在 16 日 18:00 UTC 换掉了 Open Source 签名密钥，APT 与 RPM 各发一把新钥匙，私钥挪进 AWS KMS，不再放在任何一台 CI runner 里。旧公钥校验不过新签名，报的就是这个错。</p>
+
+<p>换钥匙是被逼的。Redis 在 12 月 16 日的安全更新里确认：13 日，攻击者进入一个管理测试结果的第三方服务，用里面的 access key 读到了存着的凭据；14 日，拿着两名工程师被盗的 GitHub token，往至少 9 个公开仓库推了 27 个提交，每推完就删分支。（Redis 官方安全更新 2026-12-16；Aikido 2026-12-16；KnoxCall 2026-12-18）</p>
+
+<h2>被删掉的分支里装的是什么</h2>
+
+<p>Aikido 公开的恶意 workflow 只有二十来行。关键一行是把 <code>toJSON(secrets)</code> 的结果塞进环境变量，再用 <code>od -An -v -tx1</code> 十六进制打印到 job log，<code>fold -w 500</code> 拆成固定宽度。后来又改了版：把 secrets 用 base64 编码，借 job token 写回分支成 <code>i27620-secret-dump-&lt;run_id&gt;-&lt;job&gt;.txt</code>。</p>
+
+<p>这就是它和普通密钥泄露的区别。仓库里 leaked 一把 API key，扫一遍 diff 就能抓到；这里没有任何 secret 出现在 diff 里——攻击者继承的是工程师本人的 push 权限，挑一个低流量窗口推上去，几分钟后删掉分支，看起来就是一次正常提交。密钥扫描器对这种事完全无感，因为根本没有“密钥”可扫。失败的是一条假设：一个能放签名私钥的构建环境，同时能被普通工程师账号的 push 触达。</p>
+
+<p>范围也因此比想象大。公开仓库里，workflow 能拿到该 job 可见的每一个 CI/CD secret：AWS 与 EC2 凭据、两个 GitHub App 私钥、发布 jsonpath_rs 的 crates.io token、OpenAI 与 Claude Code 的 token。另有 26 个入门级 Redis Cloud 数据库的备份被拷走，合计 8.4 MB。Redis 没有确认签名私钥本身被读走，但仍然换了——在无法证明一把钥匙没被读过时，换掉是唯一合理的动作。</p>
+
+<h2>27 个提交、15 分钟：这是脚本，不是人</h2>
+
+<p>把 Aikido 给的时间窗和提交数放进一个脚本里算，顺便把恶意 workflow 的特征做成可复用的清点规则：</p>
+
+<pre><code>import os
+from datetime import datetime, timezone
+
+# 把 FIXTURES 换成你自己仓库里 os.listdir(".github/workflows") 读到的文件
+FIXTURES = {
+    "i27620-secret-audit.yml": [
+        "on: push",
+        "  branches: [i27620-secret-audit-20261215]",
+        "env: SJ = toJSON(secrets)",
+        "run: printf SJ | od -An -v -tx1 | fold -w 500",
+        "permissions: contents: read",
+    ],
+    "ci.yml": [
+        "on: pull_request",
+        "run: go test ./...",
+        "permissions: contents: read",
+    ],
+}
+
+RULES = [
+    ("toJSON(secrets)", "dump-all-secrets"),
+    ("od -An", "hex-encode-bypass"),
+    ("fold -w", "log-chunking"),
+    ("i27620", "attacker-branch"),
+]
+
+def scan(lines):
+    return sorted({tag for text in lines for needle, tag in RULES if needle in text})
+
+for name, lines in FIXTURES.items():
+    hits = scan(lines)
+    print(name, "-&gt;", "CLEAN" if not hits else ",".join(hits))
+
+start = datetime(2026, 12, 14, 18, 45, tzinfo=timezone.utc)
+end = datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc)
+mins = (end - start).total_seconds() / 60
+print("window_min:", int(mins), "commits:", 27, "rate_per_min:", round(27 / mins, 2))
+</code></pre>
+
+<pre><code>i27620-secret-audit.yml -&gt; attacker-branch,dump-all-secrets,hex-encode-bypass,log-chunking
+ci.yml -&gt; CLEAN
+window_min: 15 commits: 27 rate_per_min: 1.8
+</code></pre>
+
+<p>1.8 个提交每分钟，横跨 9 个仓库，两个账号的时间戳互相咬合在秒级——这不是有人在敲键盘，是脚本跑完了。第二条规律更值得记：Hex dump 版本把 secret 直接打到公开 job log，写回版本因为在第一版里漏设目标分支而失败，五分钟后被修好。能发现这个 bug 的最快方式，就是盯着一次失败的 run 看。攻击者显然看了。</p>
+
+<h2>什么情况下这套检查不管用</h2>
+
+<p>别把上面那个脚本当成护身符。它只认字面特征，攻击者换个编码、拆成两个 workflow、或者直接用 <code>environment:</code> 里的 secret 就能绕过去。</p>
+
+<ul>
+<li><strong>“没有发现被篡改的发布”不是密码学保证。</strong>Redis 的结论来自日志复查。一把用被泄露的钥匙签过名的坏包，在下游每一个校验点看起来都是合法的。复查日志能缩小范围，不能证明不存在。</li>
+<li><strong>钉死在 12 月 14 日之前的版本只是止血。</strong>Aikido 的建议是暂停自动升级并联系 Redis Support 核对版本——如果你没有做过恢复演练，手里的“旧版本”未必是你以为的那个产物。</li>
+<li><strong>换钥匙解决不了“人被冒用”。</strong>把私钥挪进 KMS 让私钥不再落到 runner 上，这是对的；但攻击者拿的是工程师的 GitHub token，同样能推一个读取 KMS 签名接口的 workflow。要防的是 push 到 workflow 这件事本身需要第二道确认。</li>
+<li><strong>这是本月第三起。</strong>12 月 5 日 HashiCorp 的两个 bot 账号被冒用推了窃密 workflow，12 月 15 日 bex-co/bex 把生产凭据写进公开日志。三起入口各不相同，终点一样：一个有写权限的 CI job 够到了别人想要的 secret。</li>
+</ul>
+
+<h2>今天可以做的三件事</h2>
+
+<ol>
+<li>清点所有 workflow 里对 <code>toJSON(secrets)</code>、<code>env: *secrets*</code> 这样的整体引用，以及 <code>pull_request_target</code> 触发的 job。把“job 可见的全部 secret”改成“这个 job 需要的那一个”。</li>
+<li>把签名、发布这一类权限从“任何能 push workflow 的人都能触达”里挪出来：独立 environment、required reviewers、或者干脆放到 CI 之外。</li>
+<li>如果你从 packages.redis.io 装包，先删旧 key 再装新 key，别等下一次 apt-get update 用 NO_PUBKEY 教你做人。改完确认签名校验没有被顺手关掉。</li>
+</ol>
+
+<p>事件里最耐人寻味的一句来自 Aikido 自己：他们的产品也不会阻止攻击者够到构建环境里的签名钥匙——那是 CI 隔离问题，不是运行时密钥问题。把边界画对，比多买一层工具重要。</p>""",
+    "related": [
+        ("Dropbear ECDSA 定时侧信道：一次 1500 连接的倒计时", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"),
+        ("HDCP 2.x 固件密钥泄露：一台 TEE 里的 oracle", "blog/hdcp-2x-firmware-key-leak-2026/"),
+        ("1Password 自动填充侧信道：看不见的菜单也能被读走", "blog/onepassword-autofill-sidechannel-2026/"),
+    ],
+},
+{
+    "slug": "mcp-v290-quadratic-read-2026",
+    "category": "tooling",
+    "date": "2026-12-19",
+    "updated": "2026-12-19",
+    "tags": ["MCP", "filesystem server", "二次复杂度", "如何升级 MCP server"],
+    "title": "head:3 读了 8 MiB 却跑了 35 秒：MCP 文件系统服务器的二次陷阱与版本升级坑 | DevTools 博客",
+    "description": "MCP 参考服务器 v2.9.0 修了两个问题：read_text_file 的 head/tail 是 O(n²)，8 MiB 无换行文件要 35 秒；git_remote 会把 ext:: remote 里的 token 原样交给模型。本文用可运行脚本复算 4096.5 倍的字节访问差和 0.55 秒的 1 MiB 推算，并解释为什么 npm 永远不会被升到 2.5.0。",
+    "keywords": "MCP servers v2.9.0, MCP filesystem read_text_file head tail 慢, 二次复杂度 O(n2) 文件读取, GHSA-rppc-7pwm-qf4p, GHSA-3vc8-qc33-7g2j, mcp-server-git ext:: 凭据泄露, MCP 工具 token 泄露修复, npm 2.5.0 升级陷阱, 如何检查 MCP server 版本, server-filesystem 2.5.0 安装教程, MCP 安全漏洞自查, agent 工具参数注入, MCP ext remote redaction, 8 MiB 文件读取 35 秒, MCP 性能优化 step by step, how to fix MCP filesystem quadratic read, how to upgrade MCP server date version, mcp-server-git credential leak fix tutorial, npm semver CalVer upgrade guide, MCP server security audit checklist",
+    "h1": "head:3 读了 8 MiB 却跑了 35 秒：MCP 文件系统服务器的二次陷阱与版本升级坑",
+    "summary": "v2.9.0 之前，read_text_file 的 head/tail 每读 1 KiB 就重扫已经读过的全部字节；ext:: remote 的命令行则因为不是 URL 而绕过脱敏。两个补丁都小，但第二个还藏着 npm 版本排序陷阱：2.5.0 排在 2026.x 后面，包管理器不会主动给你升级。",
+    "body": """<p><code>head: 3</code> 在一个 8 MiB、没有换行符的文本文件上跑了大约 35 秒，CPU 打满。不是磁盘慢，不是模型在思考——是一个 MCP 工具在重复扫描自己已经读过的字节。2026 年 12 月 18 日发布的 modelcontextprotocol/servers v2.9.0 修了它，同时修了另一个更隐蔽的：Git 服务器的 <code>ext::</code> remote 会把带 token 的命令行原样返回给模型。</p>
+
+<p>两个 bug 都小得尴尬，也都值得逐个拆开看。</p>
+
+<h2>head 为什么是平方</h2>
+
+<p>GHSA-rppc-7pwm-qf4p 影响 <code>@modelcontextprotocol/server-filesystem</code> 到 2.4.3，2.5.0 修复。公告写得很具体：<code>head</code> 每读 1 KiB，就把“到目前为止读到的全部内容”扫一遍找换行；<code>tail</code> 把每个 1 KiB 块插到列表最前面。于是文件里只要有一个超长行，或者干脆没有换行，两个操作都退化成 O(n²)。8 MiB 一行到底，就是 35 秒。</p>
+
+<p>把这两个实现建成字节访问次数模型，顺便算 npm 的版本排序陷阱：</p>
+
+<pre><code>import time
+
+# model the two head/tail implementations from GHSA-rppc-7pwm-qf4p
+def cost_quadratic(size_bytes, chunk=1024):
+    steps = 0
+    read = 0
+    while read &lt; size_bytes:
+        read = min(read + chunk, size_bytes)
+        steps += read  # rescan all bytes read so far
+    return steps
+
+def cost_linear(size_bytes, chunk=64 * 1024):
+    return size_bytes  # each byte inspected once
+
+size = 8 * 1024 * 1024
+q = cost_quadratic(size)
+l = cost_linear(size)
+print("8 MiB head:3 -&gt; old byte-visits:", q, "new byte-visits:", l, "ratio:", round(q / l, 1))
+
+seconds_8m = 35.0
+per_visit = seconds_8m / q
+size_1m = 1 * 1024 * 1024
+q1 = cost_quadratic(size_1m)
+print("implied seconds for 1 MiB:", round(q1 * per_visit, 2))
+
+def sorts_below(a, b):
+    return tuple(int(x) for x in a.split(".")) &lt; tuple(int(x) for x in b.split("."))
+
+print("2.5.0 &lt; 2026.11.18 in npm semver:", sorts_below("2.5.0", "2026.11.18"))
+</code></pre>
+
+<pre><code>8 MiB head:3 -&gt; old byte-visits: 34363932672 new byte-visits: 8388608 ratio: 4096.5
+implied seconds for 1 MiB: 0.55
+2.5.0 &lt; 2026.11.18 in npm semver: True
+</code></pre>
+
+<p>343 亿次字节访问对 838 万次，差 4096.5 倍。按 8 MiB 用掉 35 秒反推单次访问成本，1 MiB 只要 0.55 秒——但这是平方关系，文件翻倍时间翻四倍，不是线性地多一点。修复版改成 64 KiB 分块、每块只扫一次，返回值不变，复杂度回到线性。</p>
+
+<h2>ext:: 那一行为什么会把 token 交给模型</h2>
+
+<p>GHSA-3vc8-qc33-7g2j 影响 <code>mcp-server-git</code> 2026.11.4 到 2026.12.11，2026.12.18 修复。原来的脱敏逻辑只处理 <code>&lt;transport&gt;::</code> 后面的 URL：先判断是不是 URL，再抹掉里面的凭据。问题是 <code>ext::</code> 后面跟的不是 URL，而是一条 shell 命令——比如 <code>ext::sh -c 'git ls-remote https://user:token@host/repo'</code>。URL 模式匹配不上，整条命令行，包括里面的 token，就被当成 remote 地址原样返回给模型。</p>
+
+<p>补丁做两件事：把 <code>::</code> 后面不是 URL 的地址统一显示成 <code>&lt;transport&gt;::&lt;redacted&gt;</code>；scheme-relative 的 <code>//user:token@host/...</code> 也按 URL 脱敏。注意这是<strong>泄露面</strong>修复，不是执行面修复——remote 是谁配置的、那条命令会不会被执行，是另一个问题。</p>
+
+<h2>版本号陷阱：修好了，包管理器却不会告诉你</h2>
+
+<p>TypeScript 那几个 server 从日期版本（2025.x、2026.x）迁到语义版本，起点是 1.0.0；文件系统 server 这次直接发 2.5.0。npm 按语义版本排序时，2.5.0 排在每一个 2025.x / 2026.x 后面——上面脚本最后一行打印 True，就是这个意思。结果是：如果你装的是日期版本，<code>npm update</code> 不会把 2.5.0 当升级推给你。得显式写 <code>npm install @modelcontextprotocol/server-filesystem@2.5.0</code>。这条命令的输出取决于你的 npm 环境，这里不假造一段。真正要确认的是装完以后 <code>npm ls</code> 显示 2.5.0，而不是“命令没报错”。</p>
+
+<h2>什么情况下这招不管用</h2>
+
+<ul>
+<li><strong>0.55 秒是模型，不是跑分。</strong>它按“每次字节访问耗时恒定”反推，真实 JS 引擎里分支预测、字符串表示、GC 都会改写曲线。要数字就自己拿 8 MiB 无换行文件跑一次，别引用我这个推算。</li>
+<li><strong>线性不等于快。</strong>64 KiB 分块把平方项消掉了，但 <code>tail</code> 一个超大文件仍然要读完整个文件。如果文件本来就几百 MB，线性也要按秒计。</li>
+<li><strong>脱敏只挡住“回给模型的文本”。</strong>token 不再出现在工具返回值里，但配置这条 <code>ext::</code> remote 的 <code>.git/config</code> 还在磁盘上，能读那个文件的人照样拿得到。</li>
+<li><strong>2.5.0 自己也有已知问题。</strong>同一版 server-everything 在 <code>MCP_AUTH_TOKENS</code> 配了两个以上 principal 时，持有另一个 principal 的 <code>Mcp-Session-Id</code> 的调用方可以复用或结束旧会话。维护者评为不紧急，临时办法是一个实例只放一个 principal，等 v2.10.0。</li>
+</ul>
+
+<p>还有一个更老的同族 bug 值得一起记：2026 年 11 月 27 日的 GHSA-f33v-89w7-f9vc 里，<code>repo_path</code> 会做环境变量展开，<code>$DEMO_SECRET</code> 作为路径传进去，报错信息就把那个变量的值吐回来。三个 bug 一句话讲完：模型在选参数，栈里每一个“顺手帮你展开一下”的便利功能，都等同于把文本控制权交给了能写 prompt 的人。</p>""",
+    "related": [
+        ("ty 1.0：Python 类型检查器的 24 倍与 conformance 的 14 个假阳性", "blog/ty-1.0-python-type-checker-2026/"),
+        ("harness tax：同一检查点跑 8 套 Harness，Token 差 57%", "blog/harness-tax-agent-efficiency-2026/"),
+        ("GitHub 端点链路诊断：15 分半 git push 与 18 秒 API", "blog/github-endpoint-link-diagnosis-2026/"),
+    ],
+},
+{
     "slug": "onepassword-autofill-sidechannel-2026",
     "category": "security",
     "date": "2026-12-18",
