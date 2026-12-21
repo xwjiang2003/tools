@@ -50,6 +50,257 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "pq-ssh-yubikey-agent-2026",
+    "category": "security",
+    "date": "2026-12-21",
+    "updated": "2026-12-21",
+    "tags": ["后量子 SSH", "YubiKey 硬件密钥", "OpenSSH 10.6", "如何迁移 PQ 密钥"],
+    "title": "你的 SSH 密钥还在用 P-256：YubiKey-Agent v0.2.0 后量子迁移实操与本机闸门 | DevTools 博客",
+    "description": "Filippo Valsorda 在 2026-12-21 发布 yubikey-agent v0.2.0，把后量子 SSH 密钥带进 PIV 硬件。但 OpenSSH 10.6 才支持 ssh-mldsa44-ed25519，ssh-mldsa87-p384 还在 master；本机 OpenSSH 10.3p1 实测 mldsa 类型数为 0。本文拆开三种密钥格式的硬件落点，讲清为什么不能把多把钥匙放进同一台服务器的 authorized_keys，并给出可运行的本机能力闸门。",
+    "keywords": "后量子 SSH, 后量子 SSH 密钥迁移, YubiKey-Agent v0.2.0, ssh-mldsa44-ed25519, ssh-mldsa87-p384, OpenSSH 10.6, PIV 后量子密钥, 混合密钥, 如何迁移后量子 SSH 密钥, 如何检查 OpenSSH 是否支持 ML-DSA, 如何配置 YubiKey SSH 密钥, 如何自查 SSH 密钥强度, YubiKey 5.7 PIV Ed25519, NIST P-256 淘汰, NSA 后量子警告 2026, SSH 最弱一环, authorized_keys 安全, ssh -Q key 教程, 硬件密钥 SSH 教程, post-quantum SSH tutorial, how to migrate SSH keys to ML-DSA step by step, how to check OpenSSH PQ key support",
+    "h1": "你的 SSH 密钥还在用 P-256：YubiKey-Agent v0.2.0 后量子迁移实操",
+    "summary": "新工具发布当天，先做的不是升级，而是确认自己手上到底能用什么。本机 OpenSSH 10.3p1 的 mldsa 支持数是 0，这个数字决定了迁移路径。",
+    "body": """<p>先给本机结果：<code>ssh -Q key | grep -ci mldsa</code> 返回 <code>0</code>。这台机器是 OpenSSH 10.3p1 + OpenSSL 3.5.7。Filippo Valsorda 在 2026-12-21 发布 yubikey-agent v0.2.0，把后量子 SSH 密钥塞进 YubiKey 的 PIV  applet；但工具再好，客户端不认识密钥类型也白搭。</p>
+
+<h2>不是一个密钥类型打天下了</h2>
+
+<p>yubikey-agent 过去只生成一把 NIST P-256，完事。现在不行了。据 Filippo 2026-12-21 的说明，真正被某个已发布 OpenSSH 版本支持的后量子密钥类型只有 <code>ssh-mldsa44-ed25519</code>，从 OpenSSH 10.6（2026 年 10 月）开始。而 <code>ssh-mldsa87-p384</code> 刚落进 master，发行版还要等很久。</p>
+
+<p>硬件这边又卡了一层：PIV applet 里的 Ed25519 只有 YubiKey 5.7（2024 年 5 月）及以后才支持。于是可选组合变成三档，且没有一档能同时满足“最新算法”和“老硬件”：</p>
+
+<table>
+<tr><th>密钥类型</th><th>客户端要求</th><th>硬件落点</th><th>结论</th></tr>
+<tr><td>ssh-mldsa44-ed25519</td><td>OpenSSH 10.6+</td><td>YubiKey 5.7+ 的 Ed25519 在 PIV 中</td><td>首选，但硬件门槛高</td></tr>
+<tr><td>ssh-mldsa87-p384</td><td>仅 master</td><td>P-384 半边在硬件</td><td>过渡用，密钥大且慢</td></tr>
+<tr><td>ecdsa-sha2-nistp384</td><td>所有现版 OpenSSH</td><td>P-384 在硬件</td><td>老服务器兜底，不抗量子</td></tr>
+</table>
+
+<p>对 YubiKey 6（当前为 beta 项目），Filippo 的生成策略少了一档：ML-DSA-44 半边直接进硬件，Ed25519 半边只是凑数；再加一把硬件里的 P-384 做兜底。老 YubiKey 更尴尬，只能等尚未发布的 mldsa87-p384，或者退回非后量子的 P-384。无论哪种，都比继续用 P-256 强。</p>
+
+<h2>最反直觉的一条：别把三把钥匙都放同一台服务器</h2>
+
+<p>直觉是“多放几把，总有一把能用”。认证机制偏不这么工作：<strong>整条链路的强度等于最弱的那一把</strong>。只要 <code>authorized_keys</code> 里还留着一把 Ed25519，另一把写得再像保时捷的 <code>ssh-mldsa87-p384</code> 也没用——攻击者会挑好啃的那把。</p>
+
+<p>更坑的是 <code>ssh-copy-id</code>：它恰好会把 agent 提供的所有 key 全传上去。Filippo 在文末的脚注里直接点名了这个行为，说应该有人写一个“只上传服务器支持的最强那把”的版本。所以迁移的正确顺序是先确认服务端支持什么，再单独下发对应的公钥，而不是图省事一把梭。</p>
+
+<h2>混合密钥为什么把弱的一半放硬件</h2>
+
+<p>纯后量子密钥当然更好，但 OpenSSH 目前不支持任何纯 ML-DSA 密钥类型，只能混合。混合就有“哪一半进硬件”的选择。Filippo 的做法是把较弱的一半放进 PIV，强的一半当普通私钥密封保存：攻击者得<strong>同时</strong>拿下你的机器<strong>并且</strong>破解弱算法，而不是二选一。</p>
+
+<p>硬件的价值不只在“密钥不可导出”，还在“一次触碰一次登录”。就算机器被攻陷，攻击者要登录每一台机器都得让你物理触碰一次。这是软件密钥给不了的约束。</p>
+
+<h2>先量本机，再谈迁移</h2>
+
+<p>下面这段脚本不依赖任何第三方包，直接问本机 ssh 支持什么，再按上面三档挑一把。它同时算“最弱一环”——这一列才是决定服务器真实安全等级的数字。</p>
+
+<pre><code>import subprocess
+
+TIERS = (
+    ("ssh-mldsa44-ed25519", 3, "PQ hybrid, OpenSSH 10.6+"),
+    ("ssh-mldsa87-p384", 2, "PQ hybrid, master only"),
+    ("ecdsa-sha2-nistp384", 1, "classical P-384, no PQ"),
+    ("ssh-ed25519", 0, "classical Ed25519, no PQ"),
+)
+
+
+def local_keys():
+    raw = subprocess.run(["ssh", "-Q", "key"], capture_output=True, text=True)
+    return set(raw.stdout.split())
+
+
+def local_version():
+    raw = subprocess.run(["ssh", "-V"], capture_output=True, text=True)
+    return (raw.stderr or raw.stdout).strip()
+
+
+def pick_server_key(offered):
+    have = local_keys()
+    usable = [t for t in TIERS if t[0] in offered and t[0] in have]
+    return max(usable, key=lambda t: t[1]) if usable else None
+
+
+def weakest_link(offered):
+    rank = {t[0]: t[1] for t in TIERS}
+    return min((rank.get(a, 0) for a in offered), default=0)
+
+
+if __name__ == "__main__":
+    have = local_keys()
+    print("local:", local_version())
+    for name, tier, note in TIERS:
+        print("%-24s tier=%d  local=%s" % (name, tier, "YES" if name in have else "no"))
+
+    offered = ["ssh-mldsa44-ed25519", "ssh-mldsa87-p384", "ecdsa-sha2-nistp384"]
+    chosen = pick_server_key(offered)
+    print("offered:", ",".join(offered))
+    print("chosen:", chosen[0] if chosen else "NONE")
+    print("weakest tier:", weakest_link(offered))
+    print("with Ed25519 added:", weakest_link(offered + ["ssh-ed25519"]))</code></pre>
+
+<p>在这台 Windows 机器上实测输出：</p>
+
+<pre><code>local: OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026
+ssh-mldsa44-ed25519      tier=3  local=no
+ssh-mldsa87-p384         tier=2  local=no
+ecdsa-sha2-nistp384      tier=1  local=YES
+ssh-ed25519              tier=0  local=YES
+offered: ssh-mldsa44-ed25519,ssh-mldsa87-p384,ecdsa-sha2-nistp384
+chosen: ecdsa-sha2-nistp384
+weakest tier: 1
+with Ed25519 added: 0</code></pre>
+
+<p>注意最后两行：<code>weakest tier: 1</code> 意味着当前能用的最好选择只有 P-384；一旦在同一个 <code>authorized_keys</code> 里混进 Ed25519，等级立刻掉到 <code>0</code>。这就是“最弱一环”的算术形态。</p>
+
+<h2>什么情况下不管用</h2>
+
+<p>这台机器上没有 YubiKey，脚本只能验证客户端能力，不能验证 PIV 里那把密钥是否真的可用。还有几个边界要说清：</p>
+
+<ul>
+<li>YubiKey 5.4.3 之前有个 bug：写入超过一定大小的对象后，修改排在它前面的对象会让 key 崩溃并丢数据。yubikey-agent 自己不会踩，但用它与其他工具混用时可能触发。</li>
+<li>YubiKey 6 是 beta，Filippo 明确披露 Yubico 免费寄了几把测试钥匙给他。别把它当成已上市的通用硬件。</li>
+<li><code>ssh-mldsa87-p384</code> 虽然算法更稳，但密钥大、签名慢，且只在 master。慢发行版用户短期内拿不到，Homebrew 可能是更快拿到 v0.2.0 的路径。</li>
+<li>如果你用的是 OpenSSH 原生 FIDO2 而不是 PIV，这套三档策略不适用，得另看 <code>sk-ssh-ed25519</code> 那条线。</li>
+</ul>
+
+<h2>落地清单</h2>
+
+<p>升级前先跑一遍 <code>ssh -Q key</code> 和 <code>ssh -Q sig</code>，把 mldsa 命中数记下来；然后按服务器逐台确认支持的密钥类型， weakest-link 那一列不要低于你能接受的下限。装了 v0.2.0 之后重跑 <code>yubikey-agent -setup</code>，它会生成一小组密钥并在连接时全部提供给 ssh，但<strong>你仍然要自己决定哪一把进哪台服务器的 authorized_keys</strong>。迁移顺序永远是先加新公钥、验证登录、再删旧公钥。</p>
+
+<p>据 NSA 2026-12-02 的公告和 12 月初 OpenAI/Anthropic 的联合声明，256 位椭圆曲线的迁移窗口已经被压缩。手上有硬件密钥的人，现在最该做的不是研究哪种算法最优，而是把本机和每台服务器的实际支持面量清楚。</p>""",
+    "related": [
+        ["后量子迁移提前到 2027：联合声明说了什么、没说什么", "blog/ai-crypto-joint-statement-migration-2026/"],
+        ["256 位 ECC 为什么被锁定：NSA 清单与证书曲线清点", "blog/nsa-256-bit-ecc-rediscovery-2026/"],
+        ["CI 签名密钥轮换事故复盘", "blog/redis-ci-signing-key-rotation-2026/"]
+    ]
+},
+{
+    "slug": "install-c-uf-compressed-cert-2026",
+    "category": "tooling",
+    "date": "2026-12-21",
+    "updated": "2026-12-21",
+    "tags": ["install -C 陷阱", "macOS 透明压缩", "UF_COMPRESSED", "CI 证书加载失败"],
+    "title": "install -C 把 CA 证书变成 0 字节：一个藏了 17 年的 macOS 坑与幂等修复 | DevTools 博客",
+    "description": "Astral 的 macOS CI 突然报 git exit 128 与 error setting certificate verify locations，但 /etc/ssl/cert.pem 存在、可读、格式正确。根因是 install -C 在内容完全相同时仍同步 BSD file flags，清掉了 HFS 透明压缩文件的 UF_COMPRESSED，压缩数据还留在 xattr 里却读不出来。本文复现 131072 到 0 字节的状态塌陷，给出先比较再安装的幂等闸门。",
+    "keywords": "install -C 陷阱, install -C 把文件变空, macOS UF_COMPRESSED, HFS 透明压缩 bug, /etc/ssl/cert.pem 空文件, git exit 128 证书错误, CAfile 加载失败, error setting certificate verify locations, deMudhra 中间 CA, macOS CI 证书修复, 如何修复 cert.pem 变空, 如何自查 UF_COMPRESSED, 如何写幂等 install 脚本, install -C 为什么危险, chflags compressed 风险, com.apple.decmpfs, macOS 26.7.3, Astral CI 事故, how to fix empty cert.pem on macOS, install -C identical file bug step by step, how to check HFS compression flag",
+    "h1": "install -C 把 CA 证书变成 0 字节：一个藏了 17 年的 macOS 坑",
+    "summary": "文件明明在、权限对、PEM 格式也没错，git 却说证书加载失败。原因是内容相同的一次 install -C 顺手清掉了透明压缩标志，文件逻辑上被读成空。",
+    "body": """<p>先看报错：<code>error setting certificate verify locations: CAfile: /etc/ssl/cert.pem CApath: none</code>，git 退出码 128。通常这意味着文件不存在、读不了，或者 PEM 格式坏了。Astral 的 CI 里这三样都不是——文件在，权限对，本地验证过过滤后的 bundle 是合法证书链。据 Yossarian 在 2026-12-20 的复盘，真正的做法是 <code>install -C</code> 把一个看起来什么都没改的操作，变成了数据丢失。</p>
+
+<h2>事故是怎么凑齐的</h2>
+
+<p>背景是 eMudhra 中间 CA 泄露。macOS 有两个信任库：Apple Trust Store 供 Network.framework 和 Security.framework 用，<code>/etc/ssl/cert.pem</code> 供命令行工具用，Homebrew 的 git 链接的是 macOS 的 LibreSSL，走的就是后面这个文件。Apple 很快在 Trust Store 撤了信，但 <code>/etc/ssl/cert.pem</code> 一个多月没动。Astral 加了个 “deMudhra” GitHub Action，用 awk 过滤掉四个受影响的 subject，再写回去：</p>
+
+<pre><code>sudo install -C -m 0644 -o root -g wheel &quot;$tmp&quot; /etc/ssl/cert.pem</code></pre>
+
+<p>长期都正常。变化发生在 macOS 26.7.3：Apple 自己终于打了同样的补丁，和 Astral 过滤出来的结果 <strong>byte-for-byte identical</strong>。于是 <code>install -C</code> 走了“内容相同，不改 mtime”的分支——但它的 <code>fchflags</code> 几乎无条件执行。</p>
+
+<h2>被清掉的那个标志</h2>
+
+<p>macOS 的透明压缩（HFS compression / decmpfs）把文件内容放在 xattr 里，而不是普通的 data fork。读者靠一个 BSD file flag <code>UF_COMPRESSED</code> 才知道要去解压。用 <code>ls -lO</code> 能看见它，普通 <code>ls -l</code> 看不见：</p>
+
+<pre><code>-rw-r--r--  1 root  wheel  compressed 322786 Dec 11 01:42 /etc/ssl/cert.pem</code></pre>
+
+<p>源文件（临时目录里那个）是普通文件，没有这个 flag。目标文件是压缩文件，有。内容一样，所以 <code>install -C</code> 不复制数据；但 flags 被同步成源文件的样子，<code>UF_COMPRESSED</code> 没了。压缩数据还留在 <code>com.apple.decmpfs</code> 和 <code>com.apple.ResourceFork</code> 里，系统却不再按压缩文件读，逻辑读取结果变成空。</p>
+
+<p>Apple 开源的 install 源码里，这段逻辑大致在复制函数末尾，判断条件只看 flags 是否需要设置，不看内容是否发生过复制。这就是 bug 的核心：<strong>内容相等不等于状态相等</strong>。</p>
+
+<h2>17 年，和 25 年</h2>
+
+<p>按 HFS compression 随 macOS 10.6（2009 年）引入算，这个 bug 大约活了 17 年。按 install(1) 里那段 fchflags 逻辑算，precondition 能追到 2001 年的 OS X 10.1，约 25 年。它之所以长期没人撞见，是因为触发条件要同时成立：目标是透明压缩文件、源文件与它逻辑内容相同、用的是 <code>-C</code>、之后有程序按普通文件读取。Apple 自己把补丁做一致，才把这个组合在 CI 里规模化地撞出来。</p>
+
+<p>文章里的复现很干净：128KB 的 <code>x</code> 字符文件，普通版 131072 字节 / 256 blocks，压缩版逻辑大小相同但只有 8 blocks；<code>cmp</code> 说两者内容一致；执行一次 <code>install -C uncompressed compressed</code>，压缩版变成 <strong>0 字节 / 8 blocks</strong>。数据没走，标志走了。</p>
+
+<h2>把状态塌陷写成可运行模型</h2>
+
+<p>下面这段脚本用标准库模拟两种路径：一个照搬 <code>install -C</code> 的“内容相同就不复制、flags 无条件同步”，一个先比较内容再决定要不要装。它跑在 Windows 上，不碰真实 xattr，但足以把状态机讲清楚。</p>
+
+<pre><code>PLAIN = "x" * 131072
+
+
+class File:
+    def __init__(self, plain, compressed=False):
+        self.plain = plain
+        self.flags = {"compressed"} if compressed else set()
+        self.payload_in_xattr = compressed
+        self.xattr_orphaned = False
+
+    def read(self):
+        if self.payload_in_xattr:
+            return self.plain if "compressed" in self.flags else ""
+        return self.plain
+
+
+def install_c(src, dst):
+    if src.read() != dst.read():
+        dst.plain = src.plain
+    dst.flags = set(src.flags)
+    dst.xattr_orphaned = dst.payload_in_xattr and "compressed" not in dst.flags
+    return dst
+
+
+def guarded_install(src, dst):
+    if src.read() == dst.read():
+        return dst
+    dst.plain = src.plain
+    dst.flags = set(src.flags)
+    return dst
+
+
+if __name__ == "__main__":
+    src = File(PLAIN)
+    a = File(PLAIN, compressed=True)
+    b = File(PLAIN, compressed=True)
+
+    install_c(src, a)
+    guarded_install(src, b)
+
+    print("source bytes:", len(src.read()))
+    print("install -C  : bytes=%d flags=%s orphaned=%s"
+          % (len(a.read()), sorted(a.flags), a.xattr_orphaned))
+    print("guarded     : bytes=%d flags=%s orphaned=%s"
+          % (len(b.read()), sorted(b.flags), b.xattr_orphaned))
+    print("block ratio :", 256 / 8)</code></pre>
+
+<p>输出：</p>
+
+<pre><code>source bytes: 131072
+install -C  : bytes=0 flags=[] orphaned=True
+guarded     : bytes=131072 flags=['compressed'] orphaned=False
+block ratio : 32.0</code></pre>
+
+<p>第一行是本机 Python 模拟出来的普通文件字节数；后两行的差别就是整篇文章：<code>install -C</code> 那一路 flags 被清空、压缩数据成了孤儿；先比较的那一路什么都没动。</p>
+
+<h2>什么情况下不管用</h2>
+
+<p>这个模型不覆盖真实文件系统：Linux 上没有 <code>UF_COMPRESSED</code>，这套状态机无从谈起；macOS 上如果文件没被透明压缩，<code>install -C</code> 也不会触发。作者还明确不推荐用 <code>chflags compressed</code> 把标志强行加回去——这个 flag 没写进 chflags(1) 文档，XNU 虽然对没有对应 xattr 的文件有保护，但没有文档保证，Apple 哪天去掉这个标志你会更难受。</p>
+
+<p>另外，这个故障只在特定 runner 镜像上出现（<code>macos-26-arm64 20261207.0551.1</code>），因为只有那个镜像的 macOS 26.7.3 自带了一致的补丁。在别的镜像上“我跑得好好的”不构成反证。</p>
+
+<h2>改法：先比较，再安装</h2>
+
+<pre><code>bundle_changed() {
+    local status=0
+    cmp -s &quot;$tmp&quot; &quot;$1&quot; || status=$?
+    if (( status &gt; 1 )); then
+        echo &quot;Could not compare the filtered CA bundle with $1&quot; &gt;&amp;2
+        exit &quot;$status&quot;
+    fi
+    (( status == 1 ))
+}
+
+if bundle_changed /etc/ssl/cert.pem; then
+    sudo install -m 0644 -o root -g wheel &quot;$tmp&quot; /etc/ssl/cert.pem
+fi</code></pre>
+
+<p>注意这里换成了普通 <code>install</code>，没有 <code>-C</code>：既然已经自己判断过内容不同，就不需要让 install 再做一次比较；内容相同时直接跳过，flags 一根手指都不碰。更系统的修法在内核侧——<code>UF_COMPRESSED</code> 被清掉时应该立即解压文件，而不是留下一个“看起来空、数据还在”的半损坏状态。在那之前，幂等安装闸门是每个人都能自己加的一层。</p>""",
+    "related": [
+        ["CI 签名密钥轮换事故复盘", "blog/redis-ci-signing-key-rotation-2026/"],
+        ["后量子 SSH 密钥迁移实操", "blog/pq-ssh-yubikey-agent-2026/"],
+        ["如何审计第三方脚本的供应链行为", "blog/optimizely-third-party-script-hijack-2026/"]
+    ]
+},
+
+{
     "slug": "gemini-chat-title-watch-leak-2026",
     "category": "security",
     "date": "2026-12-21",

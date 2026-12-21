@@ -6,6 +6,258 @@
 """
 
 ARTICLES_EN = {
+
+"pq-ssh-yubikey-agent-2026": {
+    "slug": "pq-ssh-yubikey-agent-2026",
+    "category": "security",
+    "date": "2026-12-21",
+    "updated": "2026-12-21",
+    "tags": ["post-quantum SSH", "YubiKey hardware key", "OpenSSH 10.6", "how to migrate PQ keys"],
+    "title": "Still on P-256 for SSH? YubiKey-Agent v0.2.0 Migration and a Local Capability Gate | DevTools Blog",
+    "description": "Filippo Valsorda released yubikey-agent v0.2.0 on 2026-12-21, bringing post-quantum SSH keys into PIV hardware. But OpenSSH 10.6 is the first release with ssh-mldsa44-ed25519, ssh-mldsa87-p384 is still master-only, and this machine reports zero mldsa key types on OpenSSH 10.3p1. This post maps each key format to its hardware landing spot, explains why several keys on one server make you as weak as the worst one, and ships a runnable local gate.",
+    "keywords": "post-quantum SSH, post-quantum SSH migration, YubiKey-Agent v0.2.0, ssh-mldsa44-ed25519, ssh-mldsa87-p384, OpenSSH 10.6, PIV post-quantum key, hybrid key, how to migrate SSH keys to ML-DSA, how to check OpenSSH PQ key support, how to configure YubiKey SSH key, how to audit SSH key strength, YubiKey 5.7 PIV Ed25519, NIST P-256 retirement, NSA post-quantum warning 2026, SSH weakest link, authorized_keys security, ssh -Q key tutorial, hardware key SSH tutorial, post-quantum SSH tutorial, how to migrate SSH keys to ML-DSA step by step, how to check OpenSSH PQ key support",
+    "h1": "Still on P-256 for SSH? YubiKey-Agent v0.2.0 Migration and a Local Capability Gate",
+    "summary": "On release day, the first job is not upgrading but finding out what your machine can actually use. OpenSSH 10.3p1 reports zero mldsa types here, and that number decides the migration path.",
+    "body": """<p>Start with the local result: <code>ssh -Q key | grep -ci mldsa</code> returns <code>0</code>. This box runs OpenSSH 10.3p1 with OpenSSL 3.5.7. Filippo Valsorda shipped yubikey-agent v0.2.0 on 2026-12-21, putting post-quantum SSH keys into a YubiKey PIV applet. A good tool still needs a client that recognizes the key type.</p>
+
+<h2>One key type no longer fits all</h2>
+
+<p>yubikey-agent used to generate a single NIST P-256 and stop there. That is over. Per Filippo on 2026-12-21, the only post-quantum key type supported by a released OpenSSH is <code>ssh-mldsa44-ed25519</code>, added in OpenSSH 10.6 (October 2026). <code>ssh-mldsa87-p384</code> just landed on master, and distributions move slowly.</p>
+
+<p>Hardware adds another constraint: PIV applet Ed25519 support starts at YubiKey 5.7 (May 2024). The resulting choices form three tiers, and none combines the newest algorithm with old hardware:</p>
+
+<table>
+<tr><th>Key type</th><th>Client requirement</th><th>Hardware landing spot</th><th>Verdict</th></tr>
+<tr><td>ssh-mldsa44-ed25519</td><td>OpenSSH 10.6+</td><td>Ed25519 in a YubiKey 5.7+ PIV slot</td><td>First choice, high hardware bar</td></tr>
+<tr><td>ssh-mldsa87-p384</td><td>master only</td><td>P-384 half in hardware</td><td>Transitional, large and slow keys</td></tr>
+<tr><td>ecdsa-sha2-nistp384</td><td>any current OpenSSH</td><td>P-384 in hardware</td><td>Legacy fallback, not quantum-safe</td></tr>
+</table>
+
+<p>For a YubiKey 6, currently a beta program, Filippo drops one tier: the ML-DSA-44 half goes into hardware and the Ed25519 half is ceremonial, plus a hardware P-384 for fallback. Older YubiKeys are stuck waiting for the unreleased mldsa87-p384 or falling back to non-post-quantum P-384. Either way, still better than staying on P-256.</p>
+
+<h2>The counterintuitive part: do not put all three keys on one server</h2>
+
+<p>Instinct says offer more keys so one will work. Authentication disagrees: <strong>the chain is as strong as its weakest option</strong>. Leave one Ed25519 key in <code>authorized_keys</code> and your carefully provisioned <code>ssh-mldsa87-p384</code> buys nothing, because an attacker picks the easy one.</p>
+
+<p>Worse, <code>ssh-copy-id</code> does exactly the wrong thing: it uploads every key the agent offers. Filippo calls this out in a footnote and says somebody should write a version that uploads only the strongest key a server supports. The right order is to learn what each server accepts, then distribute that one public key, rather than spraying all of them.</p>
+
+<h2>Why the weaker half of a hybrid goes into hardware</h2>
+
+<p>Pure post-quantum would be nicer, but OpenSSH supports no pure ML-DSA key type, so hybrids are unavoidable. That raises a choice about which half lives in hardware. Filippo puts the weaker half in PIV and seals the stronger post-quantum half as an ordinary secret: an attacker must <strong>both</strong> own your machine <strong>and</strong> break the weak algorithm, instead of choosing one.</p>
+
+<p>Hardware is not only about non-exportable keys. It also gives you one touch, one login. Even with a compromised machine, an attacker needs your physical touch for every host. Software keys cannot enforce that.</p>
+
+<h2>Measure the machine before planning the migration</h2>
+
+<p>This script needs no third-party packages. It asks the local ssh what it supports, picks a key from the three tiers above, and computes the weakest-link tier, which is the number that describes the real security of your server.</p>
+
+<pre><code>import subprocess
+
+TIERS = (
+    ("ssh-mldsa44-ed25519", 3, "PQ hybrid, OpenSSH 10.6+"),
+    ("ssh-mldsa87-p384", 2, "PQ hybrid, master only"),
+    ("ecdsa-sha2-nistp384", 1, "classical P-384, no PQ"),
+    ("ssh-ed25519", 0, "classical Ed25519, no PQ"),
+)
+
+
+def local_keys():
+    raw = subprocess.run(["ssh", "-Q", "key"], capture_output=True, text=True)
+    return set(raw.stdout.split())
+
+
+def local_version():
+    raw = subprocess.run(["ssh", "-V"], capture_output=True, text=True)
+    return (raw.stderr or raw.stdout).strip()
+
+
+def pick_server_key(offered):
+    have = local_keys()
+    usable = [t for t in TIERS if t[0] in offered and t[0] in have]
+    return max(usable, key=lambda t: t[1]) if usable else None
+
+
+def weakest_link(offered):
+    rank = {t[0]: t[1] for t in TIERS}
+    return min((rank.get(a, 0) for a in offered), default=0)
+
+
+if __name__ == "__main__":
+    have = local_keys()
+    print("local:", local_version())
+    for name, tier, note in TIERS:
+        print("%-24s tier=%d  local=%s" % (name, tier, "YES" if name in have else "no"))
+
+    offered = ["ssh-mldsa44-ed25519", "ssh-mldsa87-p384", "ecdsa-sha2-nistp384"]
+    chosen = pick_server_key(offered)
+    print("offered:", ",".join(offered))
+    print("chosen:", chosen[0] if chosen else "NONE")
+    print("weakest tier:", weakest_link(offered))
+    print("with Ed25519 added:", weakest_link(offered + ["ssh-ed25519"]))</code></pre>
+
+<p>Measured on this Windows box:</p>
+
+<pre><code>local: OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026
+ssh-mldsa44-ed25519      tier=3  local=no
+ssh-mldsa87-p384         tier=2  local=no
+ecdsa-sha2-nistp384      tier=1  local=YES
+ssh-ed25519              tier=0  local=YES
+offered: ssh-mldsa44-ed25519,ssh-mldsa87-p384,ecdsa-sha2-nistp384
+chosen: ecdsa-sha2-nistp384
+weakest tier: 1
+with Ed25519 added: 0</code></pre>
+
+<p>Watch the last two lines. <code>weakest tier: 1</code> means the best available choice here is P-384. Mix Ed25519 into the same <code>authorized_keys</code> and the tier drops to <code>0</code>. That is the arithmetic form of the weakest-link rule.</p>
+
+<h2>Where this stops working</h2>
+
+<p>There is no YubiKey on this machine, so the script validates client capability only, not whether a key inside the PIV applet works. A few more boundaries:</p>
+
+<ul>
+<li>YubiKeys before 5.4.3 have a bug where adding an object above a certain size corrupts the key if you later modify objects stored before it. yubikey-agent avoids it alone, but mixing tools can trigger it.</li>
+<li>YubiKey 6 is beta, and Filippo discloses that Yubico sent him several free test keys. Treat it as a preview, not general hardware.</li>
+<li><code>ssh-mldsa87-p384</code> is algorithmically stronger but has large keys, slow signatures, and master-only support. Slow distributions will not ship it soon; Homebrew may be the faster route to v0.2.0.</li>
+<li>If you use native OpenSSH FIDO2 rather than PIV, this three-tier strategy does not apply. Look at the <code>sk-ssh-ed25519</code> line instead.</li>
+</ul>
+
+<h2>Practical checklist</h2>
+
+<p>Run <code>ssh -Q key</code> and <code>ssh -Q sig</code> first and write down the mldsa hit count. Then check each server for accepted key types and keep the weakest-link tier above your floor. After installing v0.2.0, rerun <code>yubikey-agent -setup</code>; it generates a small set of keys and offers all of them to ssh, but <strong>you still decide which one lands in each server authorized_keys</strong>. Migration order stays add new key, verify login, remove old key.</p>
+
+<p>Following the NSA notice dated 2026-12-02 and the early-December joint statement from OpenAI and Anthropic, the migration window for 256-bit elliptic curves has narrowed. If you already hold a hardware key, the useful work today is measuring your actual client and server support, not debating which algorithm is theoretically best.</p>""",
+    "related": [
+        ["What the joint statement did and did not say about the post-quantum migration", "blog/ai-crypto-joint-statement-migration-2026/"],
+        ["Why 256-bit ECC is locked in: the NSA list and a certificate-curve audit", "blog/nsa-256-bit-ecc-rediscovery-2026/"],
+        ["Postmortem of a CI signing-key rotation gone wrong", "blog/redis-ci-signing-key-rotation-2026/"]
+    ]
+},
+"install-c-uf-compressed-cert-2026": {
+    "slug": "install-c-uf-compressed-cert-2026",
+    "category": "tooling",
+    "date": "2026-12-21",
+    "updated": "2026-12-21",
+    "tags": ["install -C pitfall", "macOS transparent compression", "UF_COMPRESSED", "CI certificate failure"],
+    "title": "install -C Turned a CA Bundle Into Zero Bytes: A 17-Year macOS Bug and an Idempotent Fix | DevTools Blog",
+    "description": "Astral's macOS CI suddenly failed with git exit 128 and error setting certificate verify locations, while /etc/ssl/cert.pem existed, was readable, and held valid PEM. The cause: install -C syncs BSD file flags even when contents match, clearing UF_COMPRESSED on an HFS-compressed file. The compressed data stayed in xattrs but became unreadable. This post reproduces the collapse from 131072 to 0 bytes and ships a compare-then-install gate.",
+    "keywords": "install -C pitfall, install -C empties file, macOS UF_COMPRESSED, HFS transparent compression bug, empty /etc/ssl/cert.pem, git exit 128 certificate error, CAfile load failure, error setting certificate verify locations, deMudhra intermediate CA, macOS CI certificate fix, how to fix empty cert.pem on macOS, how to check UF_COMPRESSED, how to write idempotent install script, why install -C is dangerous, chflags compressed risk, com.apple.decmpfs, macOS 26.7.3, Astral CI incident, how to fix empty cert.pem on macOS step by step, install -C identical file bug, how to check HFS compression flag",
+    "h1": "install -C Turned a CA Bundle Into Zero Bytes: A 17-Year macOS Bug",
+    "summary": "The file existed, permissions were right, and the PEM parsed. Git still said the CA file failed to load. An identical-content install -C had cleared the transparent-compression flag and made the file read as empty.",
+    "body": """<p>Start with the error: <code>error setting certificate verify locations: CAfile: /etc/ssl/cert.pem CApath: none</code>, git exit 128. Usually that means the file is missing, unreadable, or malformed. In Astral's CI none of those held: the file was there, permissions were right, and the filtered bundle had been verified locally as a valid chain. According to Yossarian's 2026-12-20 write-up, an <code>install -C</code> that looked like a no-op turned into data loss.</p>
+
+<h2>How the conditions lined up</h2>
+
+<p>The backdrop was the eMudhra intermediate CA compromise. macOS keeps two trust stores: Apple Trust Store for Network.framework and Security.framework, and <code>/etc/ssl/cert.pem</code> for command-line tools. Homebrew's git links against macOS LibreSSL and reads the latter. Apple revoked trust quickly in the first store but left <code>/etc/ssl/cert.pem</code> stale for over a month. Astral added a deMudhra GitHub Action that filtered four affected subjects with awk and wrote the bundle back:</p>
+
+<pre><code>sudo install -C -m 0644 -o root -g wheel &quot;$tmp&quot; /etc/ssl/cert.pem</code></pre>
+
+<p>That worked for a long time. The change came with macOS 26.7.3: Apple finally shipped the same patch, byte-for-byte identical to Astral's filtered output. So <code>install -C</code> took the contents-match branch that leaves mtime alone, but its <code>fchflags</code> call runs almost unconditionally.</p>
+
+<h2>The flag that got cleared</h2>
+
+<p>macOS transparent compression (HFS compression, decmpfs) keeps file content in an xattr rather than the ordinary data fork. Readers only know to decompress because of a BSD file flag, <code>UF_COMPRESSED</code>. You can see it with <code>ls -lO</code>, not with plain <code>ls -l</code>:</p>
+
+<pre><code>-rw-r--r--  1 root  wheel  compressed 322786 Dec 11 01:42 /etc/ssl/cert.pem</code></pre>
+
+<p>The source file in the temp directory is ordinary, with no such flag. The destination is compressed and has it. Contents match, so <code>install -C</code> skips copying data; then flags are synced to the source, and <code>UF_COMPRESSED</code> disappears. The compressed bytes remain in <code>com.apple.decmpfs</code> and <code>com.apple.ResourceFork</code>, but the system no longer reads the file as compressed, so logical reads return an empty string.</p>
+
+<p>In Apple's open-source install code, that logic sits near the end of the copy function and checks whether flags need setting, not whether any data was copied. That is the core of the bug: <strong>equal contents do not mean equal state</strong>.</p>
+
+<h2>17 years, and 25 years</h2>
+
+<p>Counting from HFS compression in macOS 10.6 (2009), the bug lived about 17 years. Counting from the fchflags logic in install(1), the precondition reaches back to OS X 10.1 in 2001, about 25 years. It stayed hidden because the trigger needs several things at once: a transparently compressed destination, a source with identical logical content, the <code>-C</code> flag, and a later reader that treats the file as ordinary. Apple making its own patch identical is what turned this combination into a fleet-wide CI failure.</p>
+
+<p>The reproduction in the write-up is clean: a 128KB file of <code>x</code> characters, 131072 bytes and 256 blocks uncompressed, the same logical size but only 8 blocks compressed. <code>cmp</code> says the two are identical. One <code>install -C uncompressed compressed</code> later, the compressed file reads as <strong>0 bytes with 8 blocks</strong>. The data did not move; the flag did.</p>
+
+<h2>Turning the state collapse into a runnable model</h2>
+
+<p>The script below models both paths with the Python standard library: one copies the install -C behavior of skipping the copy but syncing flags unconditionally, the other compares contents before installing. It runs on Windows and never touches real xattrs, but it makes the state machine explicit.</p>
+
+<pre><code>PLAIN = "x" * 131072
+
+
+class File:
+    def __init__(self, plain, compressed=False):
+        self.plain = plain
+        self.flags = {"compressed"} if compressed else set()
+        self.payload_in_xattr = compressed
+        self.xattr_orphaned = False
+
+    def read(self):
+        if self.payload_in_xattr:
+            return self.plain if "compressed" in self.flags else ""
+        return self.plain
+
+
+def install_c(src, dst):
+    if src.read() != dst.read():
+        dst.plain = src.plain
+    dst.flags = set(src.flags)
+    dst.xattr_orphaned = dst.payload_in_xattr and "compressed" not in dst.flags
+    return dst
+
+
+def guarded_install(src, dst):
+    if src.read() == dst.read():
+        return dst
+    dst.plain = src.plain
+    dst.flags = set(src.flags)
+    return dst
+
+
+if __name__ == "__main__":
+    src = File(PLAIN)
+    a = File(PLAIN, compressed=True)
+    b = File(PLAIN, compressed=True)
+
+    install_c(src, a)
+    guarded_install(src, b)
+
+    print("source bytes:", len(src.read()))
+    print("install -C  : bytes=%d flags=%s orphaned=%s"
+          % (len(a.read()), sorted(a.flags), a.xattr_orphaned))
+    print("guarded     : bytes=%d flags=%s orphaned=%s"
+          % (len(b.read()), sorted(b.flags), b.xattr_orphaned))
+    print("block ratio :", 256 / 8)</code></pre>
+
+<p>Output:</p>
+
+<pre><code>source bytes: 131072
+install -C  : bytes=0 flags=[] orphaned=True
+guarded     : bytes=131072 flags=['compressed'] orphaned=False
+block ratio : 32.0</code></pre>
+
+<p>The first line is the ordinary file's byte count in the simulation. The difference between the next two lines is the whole article: in the install -C path flags are cleared and the compressed payload is orphaned; in the compare-first path nothing changes.</p>
+
+<h2>Where this stops working</h2>
+
+<p>This model does not cover the real filesystem. Linux has no <code>UF_COMPRESSED</code>, so the state machine has nothing to attach to. On macOS, a file that was never transparently compressed will not trigger it. The author also explicitly advises against forcing the flag back with <code>chflags compressed</code>: the flag is undocumented in chflags(1), and although XNU guards against setting it on a file without matching xattrs, there is no promise that XNU will keep doing so. If Apple removes the flag from <code>/etc/ssl/cert.pem</code>, forcing it on makes things worse.</p>
+
+<p>The failure also appeared only on a specific runner image, <code>macos-26-arm64 20261207.0551.1</code>, because only that image had macOS 26.7.3 with the matching patch. It working fine on other images is not a counterargument.</p>
+
+<h2>The fix: compare first, then install</h2>
+
+<pre><code>bundle_changed() {
+    local status=0
+    cmp -s &quot;$tmp&quot; &quot;$1&quot; || status=$?
+    if (( status &gt; 1 )); then
+        echo &quot;Could not compare the filtered CA bundle with $1&quot; &gt;&amp;2
+        exit &quot;$status&quot;
+    fi
+    (( status == 1 ))
+}
+
+if bundle_changed /etc/ssl/cert.pem; then
+    sudo install -m 0644 -o root -g wheel &quot;$tmp&quot; /etc/ssl/cert.pem
+fi</code></pre>
+
+<p>Note the plain <code>install</code> with no <code>-C</code>: once you have compared contents yourself, there is no reason to let install compare again, and when they match you skip entirely without touching flags. The systematic fix belongs in the kernel: clearing <code>UF_COMPRESSED</code> should decompress the file immediately instead of leaving a half-broken state that looks empty while the data is still there. Until then, a compare-then-install gate is something anyone can add.</p>""",
+    "related": [
+        ["Postmortem of a CI signing-key rotation gone wrong", "blog/redis-ci-signing-key-rotation-2026/"],
+        ["Post-quantum SSH key migration in practice", "blog/pq-ssh-yubikey-agent-2026/"],
+        ["Auditing third-party script supply-chain behavior", "blog/optimizely-third-party-script-hijack-2026/"]
+    ]
+},
+
 "gemini-chat-title-watch-leak-2026": {
     "slug": "gemini-chat-title-watch-leak-2026",
     "category": "security",
