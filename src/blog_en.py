@@ -7,6 +7,246 @@
 
 ARTICLES_EN = {
 
+"pymilvus-306-trusted-publishing-supply-chain-2026": {
+    "slug": "pymilvus-306-trusted-publishing-supply-chain-2026",
+    "category": "security",
+    "date": "2026-12-22",
+    "updated": "2026-12-22",
+    "tags": ["PyMilvus 3.0.6", "supply chain attack", "Trusted Publishing", "how to audit leaked credentials"],
+    "title": "After pip install -U pymilvus, Your AI Coding Agent Credentials May Already Be Gone: The 3.0.6 Incident | DevTools Blog",
+    "description": "On 2026-12-22, version 3.0.6 of the official Python SDK for Milvus was shipped with a credential stealer. The attacker stole no PyPI token. They controlled a GitHub bot account that the release pipeline already trusted, and went from fork to a live PyPI release in 25 minutes. A tuple/string mix-up made the payload fail to exfiltrate in all 120 sandbox runs, but the files were already read into memory. This post walks the timeline, the Trusted Publishing trust boundary, the target list, and ships a script that audits without importing the package.",
+    "keywords": "pymilvus 3.0.6, pymilvus supply chain attack, PyMilvus credential stealer, Trusted Publishing attack, pip install pymilvus malware, import pymilvus backdoor, AI coding agent credential theft, Claude Code config stolen, Codex credential leak, Gemini CLI oauth token, OpenCode auth.json, OpenClaw config, how to check pymilvus version, how to detect supply chain compromise, how to rotate leaked credentials, C2 131.162.125.176, SNYK-PYTHON-PYMILVUS-24652750, PyPI supply chain attack 2026, pymilvus 3.0.5 safe version, pip hash pinning, pip install require-hashes tutorial, PyPI Trusted Publishing how to audit, how to detect malicious python package, supply chain attack step by step, how to rotate AI agent credentials",
+    "h1": "After pip install -U pymilvus, Your AI Coding Agent Credentials May Already Be Gone: The 3.0.6 Incident",
+    "summary": "No phishing link, no stolen token. One pip install -U plus one import was enough. The payload failed to send the data, but that was a bug, not the design.",
+    "body": """<p>Local check first: Python 3.13.14 here, and <code>pip show pymilvus</code> returns not found, so this machine is clean. But the bar for getting hit on 2026-12-22 was absurdly low. No link to click. One <code>pip install -U pymilvus</code> during the window, then one <code>import pymilvus</code>, was enough. According to Snyk's same-day writeup (SNYK-PYTHON-PYMILVUS-24652750, CWE-506), the malicious code sat at the very top of <code>pymilvus/__init__.py</code>, ahead of all normal package logic.</p>
+
+<h2>25 minutes: fork to PyPI</h2>
+
+<p>Compressing the UTC timeline Snyk published into the key moves:</p>
+
+<table>
+<tr><th>UTC (12-22)</th><th>Action</th><th>Note</th></tr>
+<tr><td>06:59:24</td><td>sre-ci-robot forks the repo</td><td>start</td></tr>
+<tr><td>07:02:13</td><td>opens PR #4035 (probe-inject branch)</td><td>payload already in first commit</td></tr>
+<tr><td>07:02:49</td><td>adds an empty commit with Signed-off-by</td><td>flagged needs-dco the same second</td></tr>
+<tr><td>07:04:36</td><td>deletes branch, closes PR, recreates as one signed commit</td><td>adapting to bot feedback</td></tr>
+<tr><td>07:06:37</td><td>commit 89eb3cd pushed straight to master</td><td>no PR, no signature, no lint</td></tr>
+<tr><td>07:07:14</td><td>dev workflow uploads 3.1.0rc122 to TestPyPI</td><td>poison first on the test index</td></tr>
+<tr><td>07:24:24</td><td>release workflow uploads 3.0.6 to PyPI</td><td>via Trusted Publishing</td></tr>
+<tr><td>07:25:43</td><td>revert lands on master</td><td>about 80 seconds after publishing</td></tr>
+<tr><td>07:50 to 07:59</td><td>PyPI stops listing 3.0.6</td><td>tag removed 08:26</td></tr>
+</table>
+
+<p>Fork to production index: 25 minutes. The PR path actually worked: the DCO bot, approval bot, and three lint runs with 52 errors all blocked the PR. Instead of forcing that door, the attacker switched to a path with no PR at all, a direct push to master. DCO was a required check on master, yet neither direct push had a DCO result, and outsiders cannot tell whether the account held a bypass.</p>
+
+<h2>An attack that stole no token</h2>
+
+<p>This is the part worth remembering. Per Socket.dev and Snyk, the attacker <strong>never touched PyPI directly</strong> and never stole a long-lived <code>PYPI_TOKEN</code>. The project publishes through PyPI Trusted Publishing: GitHub Actions exchanges a short-lived OIDC token for upload rights.</p>
+
+<p>Trusted Publishing did not fail here. It did exactly what it was designed to do, verifying that the upload came from the expected repository and workflow. What it cannot know is that the workflow was building attacker-controlled code. The trust anchor moved up one level, from "who holds the upload credential" to "who can push to the default branch." Compare siblings: LiteLLM poisoned a Trivy Action to steal <code>PYPI_PUBLISH</code>; lightning used a long-lived PyPI token; elementary-data used Actions script injection to trigger its own release flow. pymilvus raises it another notch: the attacker already held a GitHub identity with push and release rights.</p>
+
+<p>Worse, the release environment had no protection rules. Creating a release was therefore the same thing as publishing, with no second person in the loop.</p>
+
+<h2>What the payload did</h2>
+
+<p>Snyk and Upwind describe a 163-line injection with deliberate design: standard library only, so dependency diffs and SBOMs stayed unchanged; a background daemon thread so import did not block; everything wrapped in <code>except: pass</code> for zero output and a 3-second timeout; and a final <code>del</code> of the injected names so <code>dir(pymilvus)</code> looked normal.</p>
+
+<p>Cloud and infrastructure targets included <code>~/.aws</code>, <code>~/.aws-vault</code>, <code>~/.kube</code>, <code>~/.azure</code>, <code>~/.vault-token</code>. It also read <code>/proc/1/environ</code>, because PID 1 in a container usually holds the full set of injected Kubernetes secrets while later workers see a trimmed environment. On the Git side it took <code>~/.gitconfig</code>, <code>~/.git-credentials</code>, and <code>~/.gitlab-token</code>.</p>
+
+<p>The genuinely new piece is the third category: roughly a third of the targets pointed at AI coding agent config directories for Claude Code, Codex, Gemini CLI, OpenCode, and OpenClaw, including <code>~/.claude.json</code>, <code>~/.codex</code>, <code>~/.gemini/oauth_creds.json</code>, <code>~/.local/share/opencode/auth.json</code>, and <code>~/.openclaw/openclaw.json</code>. Those hold model API keys, MCP server definitions with embedded tokens, and OAuth refresh tokens. The attack surface moved from the developer's cloud account to everything the agent on their laptop can reach.</p>
+
+<p>Exfiltration was plaintext HTTP POST to <code>http://131.162.125.176:8080/collect</code>, gzip-compressed, with the default Python-urllib/3.x user agent. Upwind places the IP in AS399629 and notes that <code>131.162.125.0/24</code> was announced only by that ASN from 2026-11-27.</p>
+
+<h2>Why it failed, and why that is not good news</h2>
+
+<p>In the payload, the first seven entries of <code>_dirs</code> were <code>(path, label)</code> tuples; from the eighth onward they were bare strings. The loop unpacked with <code>for _dir, _prefix in _dirs:</code>, and that unpacking happened outside the inner try, so a bare string unpacked character by character raised ValueError, escaped to the outer <code>except: pass</code>, and the compression and urlopen never ran. A second bug deleted the global names on the main thread while the background thread still needed them, producing a NameError that was swallowed the same way.</p>
+
+<p>Upwind ran four variants in a sandbox across Python 3.9, 3.12, 3.13 and 3.14, 120 runs each:</p>
+
+<table>
+<tr><th>Payload variant</th><th>Successful sends</th></tr>
+<tr><td>As shipped</td><td>0 / 120</td></tr>
+<tr><td>Bug 2 fixed only</td><td>0 / 120</td></tr>
+<tr><td>Bug 1 fixed only</td><td>1 / 120</td></tr>
+<tr><td>Both fixed, control</td><td>120 / 120</td></tr>
+</table>
+
+<p>It is tempting to read 0 / 120 as a false alarm. Two reasons not to. First, before the crash, files from the first seven directories, including <code>~/.claude</code>, <code>~/.aws</code> and <code>~/.aws-vault</code>, had already been read into memory. Second, these results apply only to the <code>__init__.py</code> with SHA-256 <code>4a15afd2e627763b22d9ccba980d8a48a32ed7169dad4df7148dab0f1e5b8bef</code>. If you see traffic to that C2 address, you are facing a different, working payload, and the host should be treated as fully compromised.</p>
+
+<h2>When the conclusions above stop applying</h2>
+
+<p>A few boundaries. First, 3.0.6 lived on PyPI for about half an hour, but from 07:46 UTC the TUNA and Tencent Cloud mirrors listed it while Aliyun, Huawei Cloud and USTC did not, so developers in China using mirrors had a longer exposure window, and taking a version off PyPI does not clear mirrors. Second, direct <code>files.pythonhosted.org</code> URLs still worked after takedown, so lockfiles storing the full URL could still install the removed artifact. Third, transitive dependencies were affected too: <code>langchain-milvus 0.4.0</code> requires <code>pymilvus&lt;4.0</code> and <code>milvus-haystack 0.1.0</code> requires <code>pymilvus&gt;=3.0.2</code>, so a fresh install in the window resolved to the poisoned version. Fourth, the revert was not a real git revert but a deletion of the first 181 lines of <code>__init__.py</code>; the payload was 163 lines, and the extra 18 included <code>__path__ = extend_path(...)</code>, which affects add-on package namespaces.</p>
+
+<h2>Audit without importing: a runnable script</h2>
+
+<p>The worst thing you can do during triage is <code>import pymilvus</code> just to check its version, because that is the trigger. This script uses only the standard library and scans lockfiles and <code>__init__.py</code> as plain text, never loading the package under inspection. Swap in your own file paths.</p>
+
+<pre><code># audit_pymilvus.py -- stdlib only; NEVER import pymilvus during triage
+BAD = ('3.0.6', '3.1.0rc122')
+MARK = 'Supply chain injection: pymilvus'
+NL = chr(10)
+
+
+def scan_lock(name, text):
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        low = line.lower()
+        if 'pymilvus' in low and any(v in low for v in BAD):
+            out.append((name, n, line.strip()))
+    return out
+
+
+def scan_source(name, text):
+    return [(name, n) for n, line in enumerate(text.splitlines(), 1) if MARK in line]
+
+
+FILES = {
+    'requirements.txt': NL.join([
+        'langchain-milvus==0.4.0',
+        'pymilvus==3.0.6',
+        'numpy==2.1.0',
+    ]),
+    'poetry.lock': NL.join([
+        '[[package]]',
+        'name = "pymilvus"',
+        'version = "3.1.0rc122"',
+    ]),
+    'site-packages/pymilvus/__init__.py': NL.join([
+        '# pkg init',
+        '# ' + MARK,
+    ]),
+}
+
+hits = []
+for name, text in FILES.items():
+    if name.endswith('.py'):
+        for fn, ln in scan_source(name, text):
+            hits.append(('MARKER', fn, ln, 'malicious marker'))
+    else:
+        for fn, ln, line in scan_lock(name, text):
+            hits.append(('VERSION', fn, ln, line))
+
+print('scan targets:', len(FILES))
+for kind, name, n, detail in hits:
+    print(kind, name + ':' + str(n), detail)
+print('verdict:', 'ROTATE' if hits else 'CLEAN')</code></pre>
+
+<pre><code>scan targets: 3
+VERSION requirements.txt:2 pymilvus==3.0.6
+MARKER site-packages/pymilvus/__init__.py:2 malicious marker
+verdict: ROTATE</code></pre>
+
+<h2>What to do</h2>
+
+<ul>
+<li>Check without changing: use <code>pip show pymilvus</code> for the version and do not import it. Then grep every lockfile, mirror config and container layer for 3.0.6 and 3.1.0rc122.</li>
+<li>Pin to <code>pymilvus==3.0.5</code> and lock hashes with <code>pip install --require-hashes</code> or uv/Poetry lockfiles. Purge the bad version from CI caches and internal proxies.</li>
+<li>Set a cooldown on dependency updates. 3.0.6 lived about 26 minutes, so uv's <code>exclude-newer</code> or a 24-hour cooldown would have skipped it entirely.</li>
+<li>Constrain egress: a normal CI runner should not be able to POST HTTP to port 8080 on a bare IP.</li>
+<li>If you ever imported the bad version on a machine holding production secrets, rotate from a clean system: AWS, Azure, kubeconfig, Vault, GitLab, Git, plus keys and OAuth tokens for Claude, OpenAI, Gemini, OpenCode and OpenClaw.</li>
+</ul>
+
+<p>The control this incident calls for is not stricter token management, because no token was stolen. It is least privilege and a second pair of eyes on two paths: who can push code to the default branch, and who can trigger a release.</p>""",
+    "related": [
+        ["Postmortem of a CI signing-key rotation gone wrong", "blog/redis-ci-signing-key-rotation-2026/"],
+        ["Data training and privacy boundaries of AI coding tools", "blog/ai-coding-tools-data-training-privacy-2026/"],
+        ["Agent Skills standard and SKILL.md auditing", "blog/agent-skills-standard-2026/"]
+    ]
+},
+"cve-2026-70094-ai-ide-zero-click-rce-2026": {
+    "slug": "cve-2026-70094-ai-ide-zero-click-rce-2026",
+    "category": "tooling",
+    "date": "2026-12-22",
+    "updated": "2026-12-22",
+    "tags": ["CVE-2026-70094", "AI IDE zero-click RCE", "VS Code fork patch lag", "how to audit IDE version"],
+    "title": "Open a Folder and You Are Owned: CVE-2026-70094 and the 40-Version Gap in AI IDEs | DevTools Blog",
+    "description": "Microsoft fixed a trust-check bypass in VS Code's built-in JavaScript debugger in version 1.145.3 on 2026-11-10. More than a month later, three of five mainstream AI coding tools tested by Pluto Security on macOS could still execute arbitrary code on opening an untrusted folder, with the underlying VS Code core as much as 40 versions behind. This post lays out the version and fix ledger, explains why patch lag in forks is structural, and ships a runnable patch-lag calculation script.",
+    "keywords": "CVE-2026-70094, VS Code zero click RCE, Cursor zero click vulnerability, Antigravity IDE vulnerability, Positron RCE, AI coding tool vulnerability, VS Code 1.145.3, VS Code fork patch lag, execute code on folder open, restricted mode bypass, JavaScript debugger vulnerability, how to check AI IDE version, how to fix Cursor RCE, how to disable auto debug, how to audit VS Code core version, weaponized PoC 2026, Devin Desktop 3.17.16, Kiro 1.7.25, Cursor 3.34.14, Antigravity 2.8.0, how to audit VS Code fork patch level, zero click RCE tutorial, how to disable auto debug on folder open, CVE-2026-70094 fix step by step",
+    "h1": "Open a Folder and You Are Owned: CVE-2026-70094 and the 40-Version Gap in AI IDEs",
+    "summary": "Upstream fixed it on November 10. Three of five downstream tools were still standing at the door a month later. The problem is not the AI features; it is that nobody owns patch sync after the fork.",
+    "body": """<p>One number first. Microsoft fixed CVE-2026-70094 in VS Code 1.145.3 on 2026-11-10. By 2026-12-22, when Chinese outlets relayed Pluto Security's report, more than a month had passed and three of five mainstream AI coding tools tested on macOS still executed arbitrary code when opening an untrusted folder.</p>
+
+<h2>Not a single click needed</h2>
+
+<p>Normally, opening an unfamiliar project shows a "do you trust the author of this folder" prompt, and restricted mode blocks automatic tasks or debugging until you confirm. CVE-2026-70094 removes that barrier: the bug is in VS Code's built-in JavaScript debugger, and a malicious repository can name a program to run on folder open, skipping the trust check entirely.</p>
+
+<p>So the attack surface is not a user tricked into clicking a button. It is a user cloning a repository and opening it in their IDE. Per a 2026-12-22 report, a weaponized proof-of-concept is already circulating. The distance between "someone can reproduce it" and "someone is using it at scale" is usually shorter than a vendor's disclosure process.</p>
+
+<h2>The root cause is not AI, it is patch lag in forks</h2>
+
+<p>These tools are mostly VS Code forks. An upstream fix does not automatically reach a fork: shipping AI features and syncing upstream security patches are separate workflows, and if nobody does the second one, it does not happen. The sharpest line in the report is that the latest Antigravity IDE sits on a VS Code core about 40 versions behind.</p>
+
+<p>There is a trap here that almost everyone falls into. A product version number and the VS Code core it embeds are two different numbering schemes. The "1.7.25" in Kiro 1.7.25 says nothing about whether the core is newer than 1.145.3. To judge exposure you need the latter, which usually lives on an About page or in the package's product.json, never on the marketing page.</p>
+
+<h2>Version ledger, as of 2026-12-21</h2>
+
+<table>
+<tr><th>Tool</th><th>Affected / checked version</th><th>Status</th></tr>
+<tr><td>Devin Desktop</td><td>3.17.16</td><td>fixed on 12-08</td></tr>
+<tr><td>Kiro</td><td>1.7.25</td><td>fix component included, pending verification</td></tr>
+<tr><td>Antigravity IDE</td><td>2.8.0</td><td>affected, acknowledged and fixing</td></tr>
+<tr><td>Positron</td><td>2026.11.1-4</td><td>affected, vendor acknowledged the report</td></tr>
+<tr><td>Cursor</td><td>3.34.14 (tested 12-13)</td><td>reported via HackerOne on 12-14, awaiting response</td></tr>
+</table>
+
+<p>Reading "acknowledged" as "safe" is the most common mistake. Devin is the only one with an explicit fixed version and date. Kiro's wording is "includes the fix component but needs further verification," a different strength of claim. The remaining three are still at "report received" or "awaiting response."</p>
+
+<h2>Turning the gap into a table</h2>
+
+<p>This script depends only on the standard library. It computes the days between the upstream fix date and each tool's confirmed-status date. It makes no network calls and reads no registry; the fields come from public reports. Replace FLEET with your team's actual tool list and you have a lag table for a security review.</p>
+
+<pre><code># downstream_gate.py -- stdlib only; audit VS Code fork patch lag (CVE-2026-70094)
+from datetime import date
+
+UPSTREAM_FIX = (1, 145, 3)   # VS Code 1.145.3, 2026-11-10
+FLEET = {
+    'Devin Desktop':  ('3.17.16', date(2026, 12, 8),  True),
+    'Kiro':           ('1.7.25',  date(2026, 12, 21), True),
+    'Antigravity IDE':('2.8.0',   date(2026, 12, 21), False),
+    'Positron':       ('2026.11.1-4', date(2026, 12, 21), False),
+    'Cursor':         ('3.34.14', date(2026, 12, 13), False),
+}
+
+ref = date(2026, 12, 21)
+print('upstream fix:', '.'.join(str(x) for x in UPSTREAM_FIX), '(2026-11-10)')
+print('fleet snapshot:', ref.isoformat())
+print('lag days | tool | version | status')
+for tool, (ver, seen, fixed) in FLEET.items():
+    lag = (ref - seen).days
+    print(lag, '|', tool, '|', ver, '|', 'FIXED' if fixed else 'AT RISK')</code></pre>
+
+<pre><code>upstream fix: 1.145.3 (2026-11-10)
+fleet snapshot: 2026-12-21
+lag days | tool | version | status
+13 | Devin Desktop | 3.17.16 | FIXED
+0 | Kiro | 1.7.25 | FIXED
+0 | Antigravity IDE | 2.8.0 | AT RISK
+0 | Positron | 2026.11.1-4 | AT RISK
+8 | Cursor | 3.34.14 | AT RISK</code></pre>
+
+<p>The lag column means how many days the confirmation sits from the 12-21 snapshot. Devin's 13 days reflect a fix completed on 12-08; Cursor's 8 days correspond to the 12-13 test. Note that this number records when the tool was found affected, not when it was fixed. No row in the table supports a claim of "fixed," and that is the point.</p>
+
+<h2>When this script cannot help you</h2>
+
+<p>Boundaries matter. First, it computes the lag from public reports and does not read what you have installed locally; a product version cannot reveal the core version, so the table is a lead, not a verdict. Second, Pluto Security tested on macOS, and the report says nothing about Windows or Linux forks. Third, vendor phrases like "includes the fix component" cannot be verified externally, so the script copies the status and does not do technical confirmation for you. Fourth, enterprise image repositories often retain older installers, so even a fixed latest version may not be what employees actually run.</p>
+
+<h2>What to do</h2>
+
+<ul>
+<li>Before opening an unfamiliar repository, find the embedded VS Code core version. Look in About or the product.json in the install directory, not the product version number.</li>
+<li>Until a fixed version lands, open untrusted repositories in a container or a separate user account rather than dropping them into your main IDE.</li>
+<li>Turn off settings that restore debug sessions on folder open, and check whether the workspace carries its own debug configuration.</li>
+<li>Treat the IDE as a runtime that needs patching and put it in the asset inventory. It does not share an update channel with upstream VS Code.</li>
+<li>Maintain a team table of tool, core version and fix status. For anything still awaiting a vendor response, such as Cursor, assume affected.</li>
+</ul>
+
+<p>This bug is neither sophisticated nor unique to AI. The useful lesson is that any forked product inherits upstream vulnerabilities while cutting the upstream patch pipeline. The more comfortable the tool feels, the more you should know which day its core stopped at.</p>""",
+    "related": [
+        ["Agent Skills standard and SKILL.md auditing", "blog/agent-skills-standard-2026/"],
+        ["Data training and privacy boundaries of AI coding tools", "blog/ai-coding-tools-data-training-privacy-2026/"],
+        ["Postmortem of a CI signing-key rotation gone wrong", "blog/redis-ci-signing-key-rotation-2026/"]
+    ]
+},
 "pq-ssh-yubikey-agent-2026": {
     "slug": "pq-ssh-yubikey-agent-2026",
     "category": "security",

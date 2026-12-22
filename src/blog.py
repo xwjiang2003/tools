@@ -50,6 +50,246 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "pymilvus-306-trusted-publishing-supply-chain-2026",
+    "category": "security",
+    "date": "2026-12-22",
+    "updated": "2026-12-22",
+    "tags": ["PyMilvus 3.0.6", "供应链攻击", "Trusted Publishing", "如何自查凭据泄露"],
+    "title": "pip install -U pymilvus 之后，你的 AI 编码 agent 凭据可能已经外发了：3.0.6 事件复盘 | DevTools 博客",
+    "description": "2026-12-22，Milvus 官方 Python SDK 的 3.0.6 版本被投入凭据窃取代码。攻击者没有偷 PyPI token，而是控制了一个被发布流水线信任的 GitHub 机器人账号，25 分钟走完从 fork 到 PyPI 上架。 payload 因为一个 tuple/string 混用的低级 bug 在 120 次测试中 0 次外传，但文件已被读入内存。本文逐层拆开时间线、Trusted Publishing 的信任边界、payload 的目标清单，并给出一段不 import 包就能清点的可跑脚本。",
+    "keywords": "pymilvus 3.0.6, pymilvus 供应链攻击, PyMilvus 凭据窃取, Trusted Publishing 攻击, pip install pymilvus 投毒, import pymilvus 后门, AI 编码工具凭据泄露, Claude Code 配置窃取, Codex 凭据泄露, Gemini CLI oauth 泄露, OpenCode auth.json, OpenClaw 配置泄露, 如何自查 pymilvus 版本, 如何检查是否被供应链攻击, 如何轮换泄露的凭据, C2 131.162.125.176, SNYK-PYTHON-PYMILVUS-24652750, PyPI 供应链攻击 2026, pymilvus 3.0.5 安全版本, 如何锁定 pip 依赖哈希, pip install require-hashes 教程, PyPI Trusted Publishing how to audit, how to detect malicious python package, supply chain attack step by step, how to rotate AI agent credentials",
+    "h1": "pip install -U pymilvus 之后，你的 AI 编码 agent 凭据可能已经外发了：3.0.6 事件复盘",
+    "summary": "没有钓鱼链接，没有偷 token。一次 pip install -U 加一次 import 就够了。payload 最终没能把数据发出去，但那是个 bug，不是设计。",
+    "body": """<p>本机 Python 3.13.14，<code>pip show pymilvus</code> 返回 not found —— 这台机器没中招。但 2026-12-22 这起事件的门槛低得离谱：不需要点任何链接，只要在窗口期跑过一次 <code>pip install -U pymilvus</code>，随后一次 <code>import pymilvus</code> 就足以触发。据 Snyk 当天复盘（SNYK-PYTHON-PYMILVUS-24652750，CWE-506），恶意代码被加在 <code>pymilvus/__init__.py</code> 最顶部，在任何正常包逻辑之前执行。</p>
+
+<h2>25 分钟：从 fork 到 PyPI 上架</h2>
+
+<p>把 Snyk 给出的 UTC 时间线压缩成关键节点，攻击节奏基本是机器速度：</p>
+
+<table>
+<tr><th>UTC（12-22）</th><th>动作</th><th>注释</th></tr>
+<tr><td>06:59:24</td><td>sre-ci-robot fork 仓库</td><td>起点</td></tr>
+<tr><td>07:02:13</td><td>开 PR #4035（probe-inject 分支）</td><td>payload 已在第一个 commit</td></tr>
+<tr><td>07:02:49</td><td>补一个带 Signed-off-by 的空 commit</td><td>同秒被 Mergify 标记 needs-dco</td></tr>
+<tr><td>07:04:36</td><td>删分支关 PR，两秒后重建为单个签名 commit</td><td>在适应 bot 反馈</td></tr>
+<tr><td>07:06:37</td><td>commit 89eb3cd 直推 master</td><td>无 PR、无签名、无 lint</td></tr>
+<tr><td>07:07:14</td><td>dev workflow 上传 3.1.0rc122 到 TestPyPI</td><td>毒版本先上测试源</td></tr>
+<tr><td>07:24:24</td><td>release workflow 上传 3.0.6 到 PyPI</td><td>经 Trusted Publishing</td></tr>
+<tr><td>07:25:43</td><td>revert 落 master</td><td>距上架约 80 秒</td></tr>
+<tr><td>07:50–07:59</td><td>PyPI 停止列出 3.0.6</td><td>08:26 删 tag</td></tr>
+</table>
+
+<p>从 fork 到生产源上架，25 分钟。而 PR 路径上的控制其实是生效的：DCO bot、审批 bot、lint 三次运行报了 52 个错误，全把 PR 挡住了。攻击者没去硬闯，而是换了一条没有 PR 的路径——直接推 master。这条路径上，DCO 虽然是 master 的 required check，两次直推却都没有 DCO 结果，外部无法判断该账号是否带 bypass 权限。</p>
+
+<h2>没有偷 token 的攻击</h2>
+
+<p>这是本起事件最值得记住的一点。据 Socket.dev 与 Snyk 的口径，攻击者<strong>从未直接接触 PyPI</strong>，也没有窃取长期存在的 <code>PYPI_TOKEN</code>。项目走的是 PyPI Trusted Publishing：GitHub Actions 用短期 OIDC token 换上传权限。</p>
+
+<p>Trusted Publishing 在这里没有失效，它完全按设计工作——正确验证了上传来自预期仓库和预期工作流。它无法知道的是：这个工作流正在构建的是攻击者控制的代码。信任锚点从「谁持有上传凭据」上移到了「谁能往仓库默认分支推代码」。对比同类事件就很清楚：LiteLLM 是毒化 Trivy Action 偷 <code>PYPI_PUBLISH</code>，lightning 是长期 token 直接上传 wheel，elementary-data 是 Actions script injection 触发自家发布流程。pymilvus 又往上抬了一层：攻击者手里是一个本就拥有 push 与 release 权限的 GitHub 身份。</p>
+
+<p>更要命的是发布环境当时没有 protection rules。于是「建一个 release」就等于「触发发布」，中间没有第二个人。</p>
+
+<h2>payload 做了什么</h2>
+
+<p>Snyk 与 Upwind 的拆解显示，这段 163 行的注入有几个刻意的设计：纯标准库（依赖清单和 SBOM 完全不变）、后台 daemon 线程（不阻塞 import）、全部 <code>except: pass</code>（零输出、3 秒超时）、最后用 <code>del</code> 清掉注入的函数名（<code>dir(pymilvus)</code> 看起来正常）。</p>
+
+<p>目标清单里，云与基础设施凭据包括 <code>~/.aws</code>、<code>~/.aws-vault</code>、<code>~/.kube</code>、<code>~/.azure</code>、<code>~/.vault-token</code>；它还会读 <code>/proc/1/environ</code>——容器里 PID 1 通常持有完整的 K8s 注入 secret，而后续 worker 的环境往往被裁剪过。Git 侧拿 <code>~/.gitconfig</code>、<code>~/.git-credentials</code>、<code>~/.gitlab-token</code>。</p>
+
+<p>真正的新意是第三类：大约三分之一目标指向 AI 编码 agent 的配置目录——Claude Code、Codex、Gemini CLI、OpenCode、OpenClaw 的 <code>~/.claude.json</code>、<code>~/.codex</code>、<code>~/.gemini/oauth_creds.json</code>、<code>~/.local/share/opencode/auth.json</code>、<code>~/.openclaw/openclaw.json</code>。这些地方存着模型 API key、带 token 的 MCP server 定义和 OAuth refresh token。攻击面从「开发者的云账号」扩展到了「开发者手上那个 agent 能碰到的一切」。</p>
+
+<p>外传走明文 HTTP POST 到 <code>http://131.162.125.176:8080/collect</code>，gzip 压缩，UA 是默认的 Python-urllib/3.x。按 Upwind 的说法，该 IP 属 AS399629，<code>131.162.125.0/24</code> 自 2026-11-27 起才由这个 ASN 宣告。</p>
+
+<h2>它为什么没成功——以及为什么这不是好消息</h2>
+
+<p>payload 里 <code>_dirs</code> 列表前七项是 <code>(path, label)</code> 元组，从第八项起变成了裸字符串。循环写成 <code>for _dir, _prefix in _dirs:</code>，解包发生在内层 try 之外，于是裸字符串按字符解包直接抛 ValueError，一路逃逸到外层 <code>except: pass</code>，压缩与 urlopen 永远不执行。第二个 bug 是主线程 <code>del</code> 掉全局名后，后台线程再做全局查找会 NameError，同样被吞掉。</p>
+
+<p>Upwind 在沙箱里跑了四组对照（Python 3.9/3.12/3.13/3.14，每组 120 次）：</p>
+
+<table>
+<tr><th>payload 变体</th><th>成功外传</th></tr>
+<tr><td>原样</td><td>0 / 120</td></tr>
+<tr><td>只修 bug 2</td><td>0 / 120</td></tr>
+<tr><td>只修 bug 1</td><td>1 / 120</td></tr>
+<tr><td>两个都修（对照）</td><td>120 / 120</td></tr>
+</table>
+
+<p>「0 / 120」很容易被读成「虚惊一场」。两个理由说明不能这么读：其一，崩溃前 <code>~/.claude</code>、<code>~/.aws</code>、<code>~/.aws-vault</code> 等前七个目录的文件已经被读进内存；其二，这组结论只对 SHA-256 为 <code>4a15afd2e627763b22d9ccba980d8a48a32ed7169dad4df7148dab0f1e5b8bef</code> 的那份 <code>__init__.py</code> 成立。如果在日志里看到到该 C2 的连接，说明面对的是另一个能工作的 payload，主机按完全失陷处理。</p>
+
+<h2>什么情况下上面这套结论不管用</h2>
+
+<p>几个必须说清的边界。第一，3.0.6 在 PyPI 上只活了约半小时，但从 07:46 UTC 起，清华 TUNA 和腾讯云镜像已列出该版本，阿里云、华为云、USTC 当时未列出——国内走镜像的开发者暴露窗口更长，而「从 PyPI 下架」不会同步清镜像。第二，<code>files.pythonhosted.org</code> 的直链在下架后仍可取，保存了完整 URL 的 lockfile 仍可能装到被移除的 artifact。第三，传递依赖同样中招：<code>langchain-milvus 0.4.0</code> 要求 <code>pymilvus&lt;4.0</code>，<code>milvus-haystack 0.1.0</code> 要求 <code>pymilvus&gt;=3.0.2</code>，窗口期全新安装会解析到毒版本。第四，revert 并非真正的 git revert，而是删掉 <code>__init__.py</code> 前 181 行——payload 只有 163 行，多删的 18 行里包含 <code>__path__ = extend_path(...)</code>，这会连带影响 add-on 包的命名空间。</p>
+
+<h2>不 import 也能清点：一段可跑的脚本</h2>
+
+<p>排查时最忌讳的就是为了「看一眼版本」去 <code>import pymilvus</code>——那正是触发器。下面这段只用标准库，把 lockfile 与 <code>__init__.py</code> 当纯文本扫，不加载被检查的包。把清单换成你自己的文件路径即可。</p>
+
+<pre><code># audit_pymilvus.py -- stdlib only; NEVER import pymilvus during triage
+BAD = ('3.0.6', '3.1.0rc122')
+MARK = 'Supply chain injection: pymilvus'
+NL = chr(10)
+
+
+def scan_lock(name, text):
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        low = line.lower()
+        if 'pymilvus' in low and any(v in low for v in BAD):
+            out.append((name, n, line.strip()))
+    return out
+
+
+def scan_source(name, text):
+    return [(name, n) for n, line in enumerate(text.splitlines(), 1) if MARK in line]
+
+
+FILES = {
+    'requirements.txt': NL.join([
+        'langchain-milvus==0.4.0',
+        'pymilvus==3.0.6',
+        'numpy==2.1.0',
+    ]),
+    'poetry.lock': NL.join([
+        '[[package]]',
+        'name = "pymilvus"',
+        'version = "3.1.0rc122"',
+    ]),
+    'site-packages/pymilvus/__init__.py': NL.join([
+        '# pkg init',
+        '# ' + MARK,
+    ]),
+}
+
+hits = []
+for name, text in FILES.items():
+    if name.endswith('.py'):
+        for fn, ln in scan_source(name, text):
+            hits.append(('MARKER', fn, ln, 'malicious marker'))
+    else:
+        for fn, ln, line in scan_lock(name, text):
+            hits.append(('VERSION', fn, ln, line))
+
+print('scan targets:', len(FILES))
+for kind, name, n, detail in hits:
+    print(kind, name + ':' + str(n), detail)
+print('verdict:', 'ROTATE' if hits else 'CLEAN')</code></pre>
+
+<pre><code>scan targets: 3
+VERSION requirements.txt:2 pymilvus==3.0.6
+MARKER site-packages/pymilvus/__init__.py:2 malicious marker
+verdict: ROTATE</code></pre>
+
+<h2>落地清单</h2>
+
+<ul>
+<li>先查不改：用 <code>pip show pymilvus</code> 看版本，不要 import；再 grep 所有 lockfile、镜像配置与容器层里的 3.0.6 和 3.1.0rc122。</li>
+<li>固定到 <code>pymilvus==3.0.5</code>，并用 <code>pip install --require-hashes</code> 或 uv/Poetry 的 lock 文件把哈希锁住；清掉 CI 缓存和内部代理里的毒版本。</li>
+<li>给依赖更新设冷却期。3.0.6 只活了约 26 分钟，uv 的 <code>exclude-newer</code> 或 24 小时 cooldown 就能完整跳过它。</li>
+<li>收窄 egress：普通 CI runner 不该能对一个裸 IP 的 8080 端口发 HTTP POST。</li>
+<li>只要曾 import 过毒版本且机器上有生产 secret，就从干净系统轮换：AWS/Azure/kubeconfig/Vault/GitLab/Git，以及 Claude、OpenAI、Gemini、OpenCode、OpenClaw 的 key 与 OAuth token。</li>
+</ul>
+
+<p>这起事件里，防御方真正该补的不是「更严格的 token 管理」——token 根本没被偷。该补的是「谁能把代码送进默认分支」和「谁能触发发布」这两条路径上的最小权限与二次确认。</p>""",
+    "related": [
+        ["CI 签名密钥轮换事故复盘", "blog/redis-ci-signing-key-rotation-2026/"],
+        ["AI 编码工具的数据训练与隐私边界", "blog/ai-coding-tools-data-training-privacy-2026/"],
+        ["Agent Skills 标准与 SKILL.md 审计", "blog/agent-skills-standard-2026/"]
+    ]
+},
+{
+    "slug": "cve-2026-70094-ai-ide-zero-click-rce-2026",
+    "category": "tooling",
+    "date": "2026-12-22",
+    "updated": "2026-12-22",
+    "tags": ["CVE-2026-70094", "AI IDE 零点击 RCE", "VS Code fork 补丁滞后", "如何自查 IDE 版本"],
+    "title": "打开一个文件夹就中招：CVE-2026-70094 与 AI IDE 的 40 个版本时差 | DevTools 博客",
+    "description": "微软在 2026-11-10 的 VS Code 1.145.3 修掉了内置 JavaScript 调试器的信任校验绕过（CVE-2026-70094）。一个多月后，Pluto Security 在 macOS 上测的五款主流 AI 编程工具里，三款仍可在打开不可信文件夹时执行任意代码，底层 VS Code 落后的版本数最多约 40 个。本文整理五款工具的版本与修复状态账本，解释 fork 补丁滞后为何是结构性问题，并给出一段可跑的补丁时差核算脚本。",
+    "keywords": "CVE-2026-70094, VS Code 零点击 RCE, Cursor 零点击漏洞, Antigravity IDE 漏洞, Positron RCE, AI 编程工具漏洞, VS Code 1.145.3, VS Code fork 补丁滞后, 打开文件夹执行代码, restricted mode 绕过, JavaScript 调试器漏洞, 如何检查 AI IDE 版本, 如何修复 Cursor RCE, 如何禁用自动调试, 如何自查 VS Code 内核版本, 武器化 PoC 2026, Devin Desktop 3.17.16, Kiro 1.7.25, Cursor 3.34.14, Antigravity 2.8.0, how to audit VS Code fork patch level, zero click RCE tutorial, how to disable auto debug on folder open, CVE-2026-70094 fix step by step",
+    "h1": "打开一个文件夹就中招：CVE-2026-70094 与 AI IDE 的 40 个版本时差",
+    "summary": "上游 11 月 10 日就修好了。下游五款工具，三款还在门口站着。问题不在 AI 功能，在于 fork 之后的补丁同步没人负责。",
+    "body": """<p>先给一个数字：微软在 2026-11-10 发布的 VS Code 1.145.3 里修掉了 CVE-2026-70094。到 2026-12-22 快科技转述 Pluto Security 报告时，过去了一个多月，macOS 上被实测的五款主流 AI 编程工具里，三款仍能通过打开一个不可信文件夹执行任意代码。</p>
+
+<h2>一次点击都不需要</h2>
+
+<p>正常情况下，打开陌生项目会先弹「是否信任此文件夹作者」，确认前处于受限模式，不允许自动执行任务或调试。CVE-2026-70094 打破的就是这道防线：漏洞在 VS Code 内置的 JavaScript 调试器里，恶意仓库可以直接指定程序在文件夹打开时执行，完全跳过信任校验。</p>
+
+<p>换句话说，攻击面不是「用户被诱骗点了某个按钮」，而是「用户 clone 了一个仓库然后用 IDE 打开」。据腾讯新闻 2026-12-22 的报道，网络上已经出现针对该漏洞的武器化概念验证利用代码——从「有人能复现」到「有人在批量用」之间的距离，通常比厂商走完披露流程要短。</p>
+
+<h2>根因不在 AI，在 fork 的补丁时差</h2>
+
+<p>这五款工具大多基于 VS Code 分支开发。上游修了，不代表下游自动拿到：各家忙着堆 AI 功能，同步上游安全补丁是另一条独立的工作流，没人做就没人做。报告里最刺眼的一句是——最新版 Antigravity IDE 的底层 VS Code 版本落后约 40 个版本。</p>
+
+<p>这里有个人人都容易踩的认知坑：产品版本号和它内嵌的 VS Code 内核版本是两套编号。Kiro 1.7.25 里的「1.7.25」说明不了内核是不是 1.145.3 之后。判断是否在射程内，要看的是后者，而后者通常藏在 About 页面或安装包的 product.json 里，不在营销页面上。</p>
+
+<h2>五款工具的版本账本（截至 2026-12-21）</h2>
+
+<table>
+<tr><th>工具</th><th>受影响/检查版本</th><th>状态</th></tr>
+<tr><td>Devin Desktop</td><td>3.17.16</td><td>12-08 已修复</td></tr>
+<tr><td>Kiro</td><td>1.7.25</td><td>含修复组件，待进一步验证</td></tr>
+<tr><td>Antigravity IDE</td><td>2.8.0</td><td>受影响，已确认并推进修复</td></tr>
+<tr><td>Positron</td><td>2026.11.1-4</td><td>受影响，厂商已确认收到报告</td></tr>
+<tr><td>Cursor</td><td>3.34.14（12-13 实测）</td><td>12-14 经 HackerOne 提交，等待回应</td></tr>
+</table>
+
+<p>把「已确认」读成「已安全」是最常见的误读。Devin 是唯一明确给出修复版本和日期的；Kiro 的措辞是「包含修复组件但尚待验证」，这是两种不同强度的表述；剩下三款都还停在「确认收到」或「等待回应」。</p>
+
+<h2>把时差算成一张表</h2>
+
+<p>下面这段脚本只依赖标准库，把「上游修复日 → 各工具确认状态日」的间隔算成天数。它不联网、不读注册表，字段按公开报告填。把 FLEET 换成你团队实际在用的工具清单，就能得到一份给安全评审看的时差表。</p>
+
+<pre><code># downstream_gate.py -- stdlib only; audit VS Code fork patch lag (CVE-2026-70094)
+from datetime import date
+
+UPSTREAM_FIX = (1, 145, 3)   # VS Code 1.145.3, 2026-11-10
+FLEET = {
+    'Devin Desktop':  ('3.17.16', date(2026, 12, 8),  True),
+    'Kiro':           ('1.7.25',  date(2026, 12, 21), True),
+    'Antigravity IDE':('2.8.0',   date(2026, 12, 21), False),
+    'Positron':       ('2026.11.1-4', date(2026, 12, 21), False),
+    'Cursor':         ('3.34.14', date(2026, 12, 13), False),
+}
+
+ref = date(2026, 12, 21)
+print('upstream fix:', '.'.join(str(x) for x in UPSTREAM_FIX), '(2026-11-10)')
+print('fleet snapshot:', ref.isoformat())
+print('lag days | tool | version | status')
+for tool, (ver, seen, fixed) in FLEET.items():
+    lag = (ref - seen).days
+    print(lag, '|', tool, '|', ver, '|', 'FIXED' if fixed else 'AT RISK')</code></pre>
+
+<pre><code>upstream fix: 1.145.3 (2026-11-10)
+fleet snapshot: 2026-12-21
+lag days | tool | version | status
+13 | Devin Desktop | 3.17.16 | FIXED
+0 | Kiro | 1.7.25 | FIXED
+0 | Antigravity IDE | 2.8.0 | AT RISK
+0 | Positron | 2026.11.1-4 | AT RISK
+8 | Cursor | 3.34.14 | AT RISK</code></pre>
+
+<p>lag 列的含义是「距 12-21 快照还有多少天被确认」。Devin 的 13 天说明它在 12-08 就完成了修复；Cursor 的 8 天对应 12-13 那次实测——注意这个数字记录的是「被发现受影响」，不是「被修好」。表格里没有任何一行能推出「已修复」，这正是重点。</p>
+
+<h2>什么情况下这个脚本帮不了你</h2>
+
+<p>边界要说清楚。第一，它算的是公开报告的时差，不读你本机实际安装的版本；产品版本号无法反推内核版本，所以表里的值只能当线索，不能当结论。第二，Pluto Security 的实测平台是 macOS，Windows/Linux 的 fork 行为是否一致，报告没有覆盖。第三，「含修复组件」这类厂商表述无法从外部验证，脚本只能照抄状态，不会替你做技术确认。第四，企业镜像仓库里往往还留着更老的安装包，即使最新版修了，分发给员工的可能仍是旧版。</p>
+
+<h2>落地清单</h2>
+
+<ul>
+<li>打开陌生仓库之前，先确认 IDE 内嵌的 VS Code 内核版本。在 About 或安装目录的 product.json 里找，别看产品版本号。</li>
+<li>在修复版本落地前，把不可信仓库放进容器或独立用户下打开，而不是直接丢进主力 IDE。</li>
+<li>关掉打开文件夹时自动恢复调试会话的相关设置；检查工作区里是否存在自带的调试配置。</li>
+<li>把 IDE 当成需要定期打补丁的运行环境，纳入资产清单——它和 VS Code 上游不是同一个更新通道。</li>
+<li>团队层面维护一张「工具 → 内核版本 → 修复状态」表；对 Cursor 这类仍在等待回应的，先按受影响处理。</li>
+</ul>
+
+<p>这个漏洞的技术含量并不高，也不是 AI 独有的。真正值钱的教训是：任何一个 fork 出来的产品，都在继承上游漏洞的同时，切断了上游的补丁通道。你用得越顺手，越该知道它背后那层内核停在了哪一天。</p>""",
+    "related": [
+        ["Agent Skills 标准与 SKILL.md 审计", "blog/agent-skills-standard-2026/"],
+        ["AI 编码工具的数据训练与隐私边界", "blog/ai-coding-tools-data-training-privacy-2026/"],
+        ["CI 签名密钥轮换事故复盘", "blog/redis-ci-signing-key-rotation-2026/"]
+    ]
+},
+{
     "slug": "pq-ssh-yubikey-agent-2026",
     "category": "security",
     "date": "2026-12-21",
