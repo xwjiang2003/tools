@@ -50,6 +50,180 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+"slug": "shellvetica-font-os-truetype-2026",
+"category": "tooling",
+"date": "2026-12-24",
+"updated": "2026-12-24",
+"tags": ["Shellvetica", "TrueType GSUB", "字体操作系统", "如何解析 TTF"],
+"title": "把操作系统塞进一个字体文件：Shellvetica 的 4.3 MB TrueType 状态机拆解 | DevTools 博客",
+"description": "2026-12-24 冲上 Hacker News 第 3 名的 Shellvetica 没有一行 JavaScript，整套「Unix」装在一个 4530956 字节的 TTF 里。用标准库拆表：GSUB 占 76.01%，字形轮廓只占 2.69%，11369 个 lookup 全是单字形替换。本文附可跑的字体核验脚本与失效边界。",
+"keywords": "Shellvetica, Shellvetica 字体操作系统, TrueType shaping, GSUB, calt, contextual alternates, OpenType 状态机, 无 JavaScript 终端, 字体文件运行系统, Shellvetica 怎么玩, Shellvetica 如何安装, Shellvetica 原理分析, 如何解析 TTF 字体表, font OS tutorial, font shaping state machine, 45k invisible glyphs, 空格加反斜杠换行, Chrome 替换规则上限, 字体渲染安全边界, Shellvetica 教程, 字体连字有限状态机",
+"h1": "把操作系统塞进一个字体文件：Shellvetica 的 4.3 MB TrueType 状态机拆解",
+"summary": "没有 JavaScript，没有 WebAssembly，甚至没有真换行。4530956 字节的 TTF 里，76.01% 是字形替换表，几何轮廓只占 2.69%。",
+"body": """<p>先报三个数：4,530,956 字节，sha256 前 16 位 <code>7b4e6ae70ca9a248</code>，2026-12-24 Hacker News 第 3 名、1165 分（<a href="https://eieio.games/shellvetica/">eieio.games/shellvetica</a>）。文件哈希前缀和官方下载链接里的 <code>?v=7b4e6ae7</code> 严丝合缝，下面的拆解就是对着这一份二进制做的，不是转述演示视频。</p>
+<p>页面声明自己是「运行在字体里的 Unix like 操作系统」，全站零 JavaScript。支持 <code>cut</code>、<code>grep</code>、<code>ed</code>、重定向、通配符、变量和退出码，甚至有一套虚拟文件权限。第一反应是「肯定塞了 WASM 吧」——作者在同一天的 HN 评论里明确否认了，说那叫作弊。那就只剩字体整形表。到底塞了多少东西进去，直接数表比猜快。</p>
+<h2>Shellvetica 的 4.3 MB 都花在哪：用标准库数一遍字形表</h2>
+<p>不需要 fontTools，也不需要装任何包。TrueType 的表目录是固定的 12 字节头加 16 字节一条记录，GSUB 的 Extension 子表再套一层类型字段。把下面这段存成 <code>font_audit.py</code>，和 <code>Shellvetica.ttf</code> 放在同一目录直接跑；文件不存在时会自己下载：</p>
+<pre><code>import hashlib
+import os
+import struct
+import urllib.request
+
+PATH = "Shellvetica.ttf"
+URL = "https://eieio.games/shellvetica/Shellvetica.ttf?v=7b4e6ae7"
+if not os.path.exists(PATH):
+    urllib.request.urlretrieve(URL, PATH)
+data = open(PATH, "rb").read()
+tables = {}
+for i in range(struct.unpack_from(">H", data, 4)[0]):
+    tag, csum, off, length = struct.unpack_from(">4sIII", data, 12 + 16 * i)
+    tables[tag.decode("latin1")] = (off, length)
+
+go, glen = tables["GSUB"]
+ver, scrOff, featOff, lookOff = struct.unpack_from(">IHHH", data, go)
+fc = go + featOff
+feats = []
+for i in range(struct.unpack_from(">H", data, fc)[0]):
+    tag, off = struct.unpack_from(">4sH", data, fc + 2 + 6 * i)
+    p = fc + off
+    count = struct.unpack_from(">H", data, p + 2)[0]
+    feats.append((tag.decode("latin1"), count))
+
+lc = go + lookOff
+nlooks = struct.unpack_from(">H", data, lc)[0]
+loffs = struct.unpack_from(">%dH" % nlooks, data, lc + 2)
+ext = 0
+for off in loffs:
+    p = lc + off
+    ltype, lflag, scnt = struct.unpack_from(">HHH", data, p)
+    if ltype == 7:
+        for j in range(scnt):
+            sp = p + struct.unpack_from(">H", data, p + 6 + 2 * j)[0]
+            ext += 1
+
+ho = tables["head"][0]
+upem = struct.unpack_from(">H", data, ho + 18)[0]
+locaFmt = struct.unpack_from(">h", data, ho + 50)[0]
+mo = tables["maxp"][0]
+ng = struct.unpack_from(">H", data, mo + 4)[0]
+lo = tables["loca"][0]
+if locaFmt == 0:
+    offs = [2 * x for x in struct.unpack_from(">%dH" % (ng + 1), data, lo)]
+else:
+    offs = struct.unpack_from(">%dI" % (ng + 1), data, lo)
+nonempty = sum(1 for i in range(ng) if offs[i + 1] > offs[i])
+co = tables["cmap"][0]
+sub = co + struct.unpack_from(">I", data, co + 8)[0]
+segX2 = struct.unpack_from(">H", data, sub + 6)[0]
+
+print("sha256:", hashlib.sha256(data).hexdigest()[:16], "bytes:", len(data))
+print("unitsPerEm:", upem, "numGlyphs:", ng, "with_outline:", nonempty)
+print("GSUB bytes:", glen, "share: %.2f%%" % (100.0 * glen / len(data)))
+print("glyf bytes:", tables["glyf"][1], "share: %.2f%%" % (100.0 * tables["glyf"][1] / len(data)))
+print("features:", feats)
+print("lookups:", nlooks, "extension_subtables:", ext)
+print("cmap4 segments:", segX2 // 2)</code></pre>
+<p>预期输出：</p>
+<pre><code>sha256: 7b4e6ae70ca9a248 bytes: 4530956
+unitsPerEm: 264 numGlyphs: 44467 with_outline: 1334
+GSUB bytes: 3444038 share: 76.01%
+glyf bytes: 121978 share: 2.69%
+features: [('Harf', 1), ('calt', 9773), ('ss01', 1)]
+lookups: 11369 extension_subtables: 13411
+cmap4 segments: 9</code></pre>
+<h2>76.01% 是替换规则，不是轮廓</h2>
+<p>把这份账本摊开看，结论相当干脆。GSUB 吃掉 3,444,038 字节（76.01%），而真正画字形的 <code>glyf</code> 只有 121,978 字节（2.69%），连 GSUB 的零头都不到；<code>post</code> 爱称表 416,646 字节，<code>GPOS</code> 定位表 269,592 字节。44,467 个字形里只有 1,334 个有轮廓（3.0%），其余 43,133 个是空的——它们不负责显示，只负责装状态。</p>
+<p>再看 GSUB 内部：11,369 个 lookup，全部是 type 7（Extension）；展开后的 13,411 个扩展子表，目标类型全部是 type 1（Single substitution，单字形替换）。特性表只有三个，<code>calt</code>（上下文替换）挂了 9,773 个 lookup，<code>Harf</code> 和 <code>ss01</code> 各 1 个。这套结构不是「巨型连字」能概括的：它是一张上下文驱动的状态转移表，每敲一个键，整段文本重新整形一次，隐藏字形携带的虚拟文件系统状态和命令输出就一起被换掉。</p>
+<p>这组数字和作者在 HN 的自述正好对上：他说用了约 4.5 万个不可见字形、最多 20 轮 pass、Chrome 支持约 16k 条替换规则而自己已经用了约 14k 条。我们数出的 13,411 个扩展子表和 43,133 个空字形，就是那两个约数的真实值。换句话说，Chrome 的规则预算已经被用掉八成多，这不是一个还能随便加命令的架构。</p>
+<h2>为什么必须用空格加反斜杠当回车</h2>
+<p>官方用法里有个反直觉的规定：按 Enter 没用，要输入「空格加 &#92;」来代表回车。原因藏在整形模型里——真正的换行会把文本切成不同的 shaping run，跨行的状态转移直接断掉，状态机被清空。整段会话必须呆在同一行文本里，视觉上的多行终端画面是靠字形定位和组合标记那套排版机制伪造出来的。字体头里 <code>unitsPerEm = 264</code>、纵向包围盒 <code>-12000..700</code>，正好给这种「往下方堆行」的画法留了空间。</p>
+<p>顺带说清一个常被误读的点：它不执行任何系统调用，也不碰真实磁盘。你看到的 <code>cat</code> 输出只存在于渲染层；把那段文本复制进另一个编辑器、换成别的字体，看到的只有你原本敲进去的命令字符串。作者把 <code>python3</code> 做成了彩蛋（输入后回一句「not released yet - try python2.7」），这是状态机的分支，不是解释器。</p>
+<h2>什么情况下不管用</h2>
+<p>官方 Issue 页自己列了硬上限：超过约 20 行的会话可能因为宿主编辑器内存不足而崩，删掉早先命令有时能救回来；非 Unix 宿主机（比如 Windows）上部分特性不保证工作，Safari 对演示页支持吃力。<code>cmap</code> 只映射了 110 个码位（100 个 ASCII 加 10 个非 ASCII，9 个分段），中文输入从根上就没有字形可走。浏览器对规则数和 pass 数的限制是天花板，不是可调参数。</p>
+<p>还有一层是安全口径：Shellvetica 本身不是 RCE，它只是改变字形显示；但字体解析栈历来是攻击面（历史上从 CVE-2011-3402 到 CVE-2020-27930 都出在字体解析），一个 4.3 MB、规则密到接近浏览器上限的 TTF 交给系统 shaper 去跑，本身就是一次对解析器的压力测试。把「字体文件」当成纯静态资源的运维习惯，在这里需要改一改。</p>
+<h2>自己验一只「会算东西」的字体</h2>
+<p>想要一套可复用的判断流程，记住三条命令级检查就够：一是核 sha256 与发布页标注的版本前缀是否一致；二是量 GSUB/ glyf 字节比，普通文本字体 GSUB 通常远小于轮廓表，超过 50% 就该怀疑它把逻辑塞进了替换表；三是看 <code>maxp.numGlyphs</code> 与 <code>loca</code> 里非空轮廓数之差，空字形上万基本可以断定是在拿字形 ID 当状态位。Shellvetica 三项分别是 7b4e6ae7、76.01%、43,133 个空字形。</p>
+<p>一个 264 unitsPerEm 的字体文件把「终端」做成了排版副作用。它没法替你跑 <code>ls</code>，但它很清楚地演示了一件事：字体整形从来不只是把字母变好看。</p>""",
+"related": [["agent-browser 与浏览器自动化工具对比", "blog/agent-browser-ai-2026/"], ["现代 Web 能力指南与浏览器特性开关", "blog/modern-web-guidance-agent-2026/"], ["用纯标准库复算并核验 torrent infohash", "blog/deterministic-torrent-infohash-open-weights-2026/"]]
+},
+{
+"slug": "agent-sandbox-runtime-wfp-gaps-2026",
+"category": "security",
+"date": "2026-12-24",
+"updated": "2026-12-24",
+"tags": ["sandbox-runtime", "AI Agent 沙箱", "WFP 围栏", "Firecracker vs gVisor"],
+"title": "Agent 沙箱的 WFP 围栏为什么会被自己的令牌绕开：srt 0.0.84 源码审计与 Firecracker/gVisor 边界 | DevTools 博客",
+"description": "2026-12-24 GitHub Trending 的 anthropics/sandbox-runtime（0.0.84）用 WFP 按 srt-sandbox SID 拦出站，但归属判定发生在建 socket 那一刻。本文拆开源码里的 anonymous-loopback、deny-only-user-sid 两个残留通道，附本地核验脚本，并与 E2B 的 Firecracker/gVisor 边界对照。",
+"keywords": "anthropics sandbox-runtime, srt 0.0.84, AI Agent 沙箱, WFP 围栏绕过, Windows 沙箱提权, Firecracker vs gVisor, Agent 沙箱隔离原理, sandbox-runtime 如何配置, srt-sandbox 账户, 如何审计 Agent 沙箱, WFP token impersonation, CreateRestrictedToken 绕过, Schannel 沙箱不可用, bubblewrap seccomp, allowNestedUserNamespaces, unshare EPERM Chromium, Agent sandbox tutorial, how to verify WFP egress fence, gVisor 295/385 syscalls, Firecracker 125ms, 沙箱逃逸 CVE 2026",
+"h1": "Agent 沙箱的 WFP 围栏为什么会被自己的令牌绕开：srt 0.0.84 源码审计与 Firecracker/gVisor 边界",
+"summary": "WFP 的 BLOCK 只认建 socket 那一刻的令牌。换一个令牌再建 socket，围栏就不认这个连接了——这不是实现疏漏，是过滤器能命名的身份边界。",
+"body": """<p>2026-12-24 的 GitHub Trending 上，<code>anthropics/sandbox-runtime</code> 单日 +2,957 star（榜单第 4，总 11,650）；同一天 Hacker News 上 E2B 的《Firecracker vs. GVisor for AI Agent Sandboxes》拿到 181 分（原文 12-17 发布）。两件事指向同一个问题：给 Agent 画一条边界，到底是谁在执行这条边界？</p>
+<p>先看现场证据。本机执行 <code>net user srt-sandbox</code> 返回码 2，系统错误 2221「找不到用户名。」；<code>shutil.which("bwrap")</code> 为 None；<code>HKLM&#92;SOFTWARE&#92;sandbox-runtime</code> 不存在。也就是说这台 Windows 机器并没有装 srt，下面所有结论都来自源码与包内文档，不是「已复现逃逸」的宣称。源码通过 codeload 拉取，tarball 1,666,514 字节，解出 387 个文件、其中 29 个 <code>.rs</code>，<code>package.json</code> 写明 <code>@anthropic-ai/sandbox-runtime</code> 0.0.84、Apache-2.0。</p>
+<h2>围栏认的是建 socket 时的令牌，不是连出去时的令牌</h2>
+<p>README 的 Windows 安全模型写得不含糊：机器级 WFP 过滤器挂在 <code>FWPM_LAYER_ALE_AUTH_CONNECT_V4/V6</code>，一条 PERMIT 放行回环代理端口段（默认 60080–60089），一条 BLOCK 拦下令牌属于 <code>srt-sandbox</code> 账户的连接。关键在于归属判定：<b>过滤引擎认的是创建 socket 那一刻生效的令牌</b>。</p>
+<p>于是源码里明晃晃留着两个「残留（residual）」：沙箱线程先切到 <code>ANONYMOUS LOGON</code> 再建 socket，连接就不属于 <code>srt-sandbox</code>，能直连外网和 <code>127.0.0.0/8</code> 上任何只信任回环的本地服务；或者用 <code>CreateRestrictedToken</code> 派生一份 user SID 为 deny-only、或 restricting SID 里不再含账户 SID 的副本，再在其下建 socket，BLOCK 同样匹配不上。更麻烦的是 <code>initialize()</code> 每次启动都会探这两个口子，但只把 <code>anonymous-loopback</code> 和 <code>deny-only-user-sid</code> 报成警告，<b>不会因此拒绝启动</b>。README 给的理由很实在：想堵就得按匿名令牌下全局规则，或者把策略反转为默认拒绝，那会影响整台机器上所有进程。</p>
+<p>把这两条和源码清点放进一个可跑脚本里，顺手把归因规则模型化：</p>
+<pre><code>import json
+import os
+import shutil
+import subprocess
+import winreg
+
+ROOT = "sandbox-runtime-main"
+pkg = json.load(open(os.path.join(ROOT, "package.json"), encoding="utf-8"))
+files = 0
+rust = 0
+for base, dirs, names in os.walk(ROOT):
+    for name in names:
+        files += 1
+        if name.endswith(".rs"):
+            rust += 1
+readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+markers = ["anonymous-loopback", "deny-only-user-sid", "Schannel",
+           "allowNestedUserNamespaces", "mandatoryDenySearchDepth", "proxyAuthToken"]
+print("package:", pkg["name"], pkg["version"], pkg["license"])
+print("files:", files, "rust_files:", rust)
+print("markers:", {m: readme.count(m) for m in markers})
+
+rc = subprocess.run(["net", "user", "srt-sandbox"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+try:
+    winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, "SOFTWARE" + chr(92) + "sandbox-runtime")
+    reg = True
+except OSError:
+    reg = False
+bwrap = shutil.which("bwrap") or "absent"
+print("local: srt-sandbox_rc=%d wfp_reg=%s bwrap=%s" % (rc, reg, bwrap))
+
+cases = [
+    ("srt-sandbox", "srt-sandbox", "direct connect"),
+    ("ANONYMOUS LOGON", "ANONYMOUS LOGON", "impersonate anonymous before socket"),
+    ("deny-only SID copy", "deny-only SID copy", "CreateRestrictedToken before socket"),
+]
+for socket_token, connect_token, label in cases:
+    fenced = socket_token == "srt-sandbox"
+    print("  %-38s socket=%-13s connect=%-19s %s" % (
+        label, socket_token, connect_token, "BLOCKED" if fenced else "BYPASS"))</code></pre>
+<p>预期输出：</p>
+<pre><code>package: @anthropic-ai/sandbox-runtime 0.0.84 Apache-2.0
+files: 387 rust_files: 29
+markers: {'anonymous-loopback': 1, 'deny-only-user-sid': 1, 'Schannel': 5, 'allowNestedUserNamespaces': 4, 'mandatoryDenySearchDepth': 3, 'proxyAuthToken': 1}
+local: srt-sandbox_rc=2 wfp_reg=False bwrap=absent
+  direct connect                         socket=srt-sandbox   connect=srt-sandbox         BLOCKED
+  impersonate anonymous before socket    socket=ANONYMOUS LOGON connect=ANONYMOUS LOGON     BYPASS
+  CreateRestrictedToken before socket    socket=deny-only SID copy connect=deny-only SID copy  BYPASS</code></pre>
+<h2>它不是全无防护：两跳启动与写受限令牌</h2>
+<p>公平地说，0.0.84 的 Windows 实现比「拿个普通用户跑命令」讲究得多。broker 用 <code>CreateProcessWithLogonW</code> 起 <code>srt-sandbox</code> 身份的 runner，runner 再在 job object 里以受限令牌拉起目标进程；受限令牌的 restricting SID 集合是沙箱账户、Everyone、RESTRICTED 加上每个 <code>allowWrite</code> 根各自的标识符，这样 <code>BUILTIN&#92;Users</code> 组常见的写权限就不会漏进来。文件系统用增量继承 ACE，<code>denyRead</code>/<code>denyWrite</code> 还会在父目录上叠一条 <code>FILE_DELETE_CHILD</code> DENY，防止通过重命名绕过。shell 配置、<code>.git/hooks</code>、<code>.git/config</code>、<code>.mcp.json</code> 属于强制拒绝写入路径，Linux 侧默认用 ripgrep 扫 3 层深（<code>mandatoryDenySearchDepth</code> 可调 1–10）。</p>
+<p>Linux 侧的保护换了个靶心：seccomp 过滤器直接拒掉 <code>unshare</code>、带 user/mount namespace 标志的 <code>clone</code>、<code>setns</code>、<code>mount</code>、<code>umount2</code>、<code>pivot_root</code>（EPERM），并把 <code>clone3</code> 打成 ENOSYS 逼运行时回退到 <code>clone</code>。原因是只读 bind mount 只在原 mount namespace 里有效，允许新建 user namespace 就等于把限制自己摘掉。代价同样明确：Chromium/Electron 的 namespace sandbox、rootless podman/buildah、嵌套 bwrap 会全部报 <code>EPERM</code>，开 <code>allowNestedUserNamespaces: true</code> 才能放行。</p>
+<h2>和 Firecracker / gVisor 放在一张账本上</h2>
+<p>E2B 那篇 12-17 的对比给的是另外两档边界。Firecracker 每个沙箱起一个独立 guest Linux 内核，官方规格是 1 vCPU / 128 MiB 下 <code>InstanceStart</code> 到 <code>/sbin/init</code> 最多 125 ms、VMM 线程开销最多 5 MiB；gVisor 用用户态 Go 内核 Sentry 拦截系统调用，amd64 上 295/385 个系统调用完整或部分实现，无 ext4 块文件系统、<code>io_uring</code> 默认关闭。两者 2026 年都出过触达 host 的漏洞：Firecracker 的 PwnEscape（10 月，virtio-net/TAP 路径）、CVE-2026-122192（11 月，v0.23.0–v1.16.1 从带 balloon/virtio-mem 的文件内存快照恢复时可读写 VMM 内存，修于 v1.16.2/v1.17.0）；gVisor 的 CVE-2026-96812（Gofer 透传 <code>/dev/cuse</code>）和 12 月被 <code>release-20261130.0</code> 拦下的 systrap + directfs 攻击链。</p>
+<p>把三层放一起，边界的位置一目了然：srt 在 Windows 上靠「令牌身份 + 机器级 WFP」，能挡不规范直连，挡不住主动换令牌的代码；gVisor 靠「系统调用仿真」，兼容面是 295/385；Firecracker 靠硬件虚拟化加独立内核，代价是必须 KVM。至于 4 月披露的 CVE-2026-31431（<code>AF_ALG</code> 写 4 字节进任意可读文件 page cache），普通容器直接暴露，Firecracker 与 gVisor 都把影响关在自己这一层——这恰恰是「分层」的价值，而不是某一层值得信仰。</p>
+<h2>什么情况下不管用</h2>
+<p>这份清单在 README 里逐条写着，选型前必须读：Windows 上 <code>srt-sandbox</code> 账户和组是整机唯一的，<code>allowWrite</code> 根的持久 Grant 对同机其他 Windows 用户可读，共享电脑别装；SMB 重定向器和 WSL 服务代发的流量不经过 WFP 过滤；Schannel 系客户端在写受限令牌下拿不到 TLS 凭据，<code>System32&#92;curl.exe</code>、<code>Invoke-WebRequest</code>、<code>dotnet restore</code>、<code>winget</code>、<code>cargo</code> 和 schannel 后端的 git 全部无法在沙箱内完成 HTTPS，官方明确说没有沙箱内解法；<code>proxyAuthToken</code> 会出现在 runner 的命令行参数里。macOS 上 <code>allowAppleEvents</code> 一旦打开，沙箱进程可以无提示启动沙箱外的任意应用，等于拆掉代码执行隔离；Linux 上 <code>allowAllUnixSockets</code> 与 <code>enableWeakerNestedSandbox</code> 同时开启会让 namespace 限制直接失效。最后，域名白名单放通 <code>github.com</code> 就等于放通向任意仓库推送，这不是过滤器能替你判断的事。</p>
+<p>给 Agent 选沙箱别问「哪个最安全」，先问「攻击者能否换掉这层边界所依赖的身份」。答案不同，选型就不同。</p>""",
+"related": [["OpenAI 与 Hugging Face 智能体沙箱逃逸复盘", "blog/ai-agent-sandbox-escape-2026/"], ["委托权限为何成为 Agent 的攻击面", "blog/delegation-attack-surface-2026/"], ["Agent 事故报告里的漏报与自述偏差", "blog/agent-incident-report-gap-2026/"]]
+},
+{
     "slug": "pymilvus-306-trusted-publishing-supply-chain-2026",
     "category": "security",
     "date": "2026-12-22",

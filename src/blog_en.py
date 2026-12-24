@@ -6,6 +6,181 @@
 """
 
 ARTICLES_EN = {
+"shellvetica-font-os-truetype-2026": {
+"slug": "shellvetica-font-os-truetype-2026",
+"category": "tooling",
+"date": "2026-12-24",
+"updated": "2026-12-24",
+"tags": ["Shellvetica", "TrueType GSUB", "font operating system", "TTF audit"],
+"title": "An Operating System Inside One Font File: Taking Apart Shellvetica's 4.3 MB TrueType State Machine | DevTools Blog",
+"description": "Shellvetica hit number 3 on Hacker News on 2026-12-24 with zero JavaScript. Its entire Unix-like shell lives in one 4,530,956-byte TTF. A standard-library table census shows GSUB takes 76.01% while glyph outlines take 2.69%, with 11,369 lookups all doing single-glyph substitution.",
+"keywords": "Shellvetica, Shellvetica font OS, TrueType shaping, GSUB, calt, contextual alternates, OpenType state machine, no JavaScript terminal, font file operating system, how to use Shellvetica, how to install Shellvetica, Shellvetica internals, how to parse TTF tables, font OS tutorial, font shaping state machine, 45k invisible glyphs, space backslash newline, Chrome substitution rule limit, font rendering attack surface, Shellvetica guide",
+"h1": "An Operating System Inside One Font File: Taking Apart Shellvetica's 4.3 MB TrueType State Machine",
+"summary": "No JavaScript, no WebAssembly, not even a real newline. Of its 4,530,956 bytes, 76.01% are glyph substitution rules and only 2.69% are outlines.",
+"body": """<p>Three numbers first: 4,530,956 bytes, sha256 prefix <code>7b4e6ae70ca9a248</code>, and number 3 on Hacker News on 2026-12-24 with 1,165 points (<a href="https://eieio.games/shellvetica/">eieio.games/shellvetica</a>). That hash prefix matches the <code>?v=7b4e6ae7</code> on the official download link, so everything below is measured against that exact binary rather than retold from a demo video.</p>
+<p>The page calls itself a portable Unix-like operating system running in a font, with no JavaScript anywhere. It offers <code>cut</code>, <code>grep</code>, <code>ed</code>, redirection, wildcards, variables, exit codes, and a virtual file permission model. The obvious guess is a hidden WebAssembly blob. In Hacker News comments the author rejected that explicitly, calling it cheating. Font shaping tables are all that is left. Counting tables beats guessing.</p>
+<h2>Where Shellvetica's 4.3 MB actually goes</h2>
+<p>No fontTools, no installs. The TrueType table directory is a 12-byte header followed by 16-byte records, and GSUB Extension subtables carry a nested lookup type. Save this as <code>font_audit.py</code> next to <code>Shellvetica.ttf</code> and run it; it downloads the font if missing:</p>
+<pre><code>import hashlib
+import os
+import struct
+import urllib.request
+
+PATH = "Shellvetica.ttf"
+URL = "https://eieio.games/shellvetica/Shellvetica.ttf?v=7b4e6ae7"
+if not os.path.exists(PATH):
+    urllib.request.urlretrieve(URL, PATH)
+data = open(PATH, "rb").read()
+tables = {}
+for i in range(struct.unpack_from(">H", data, 4)[0]):
+    tag, csum, off, length = struct.unpack_from(">4sIII", data, 12 + 16 * i)
+    tables[tag.decode("latin1")] = (off, length)
+
+go, glen = tables["GSUB"]
+ver, scrOff, featOff, lookOff = struct.unpack_from(">IHHH", data, go)
+fc = go + featOff
+feats = []
+for i in range(struct.unpack_from(">H", data, fc)[0]):
+    tag, off = struct.unpack_from(">4sH", data, fc + 2 + 6 * i)
+    p = fc + off
+    count = struct.unpack_from(">H", data, p + 2)[0]
+    feats.append((tag.decode("latin1"), count))
+
+lc = go + lookOff
+nlooks = struct.unpack_from(">H", data, lc)[0]
+loffs = struct.unpack_from(">%dH" % nlooks, data, lc + 2)
+ext = 0
+for off in loffs:
+    p = lc + off
+    ltype, lflag, scnt = struct.unpack_from(">HHH", data, p)
+    if ltype == 7:
+        for j in range(scnt):
+            sp = p + struct.unpack_from(">H", data, p + 6 + 2 * j)[0]
+            ext += 1
+
+ho = tables["head"][0]
+upem = struct.unpack_from(">H", data, ho + 18)[0]
+locaFmt = struct.unpack_from(">h", data, ho + 50)[0]
+mo = tables["maxp"][0]
+ng = struct.unpack_from(">H", data, mo + 4)[0]
+lo = tables["loca"][0]
+if locaFmt == 0:
+    offs = [2 * x for x in struct.unpack_from(">%dH" % (ng + 1), data, lo)]
+else:
+    offs = struct.unpack_from(">%dI" % (ng + 1), data, lo)
+nonempty = sum(1 for i in range(ng) if offs[i + 1] > offs[i])
+co = tables["cmap"][0]
+sub = co + struct.unpack_from(">I", data, co + 8)[0]
+segX2 = struct.unpack_from(">H", data, sub + 6)[0]
+
+print("sha256:", hashlib.sha256(data).hexdigest()[:16], "bytes:", len(data))
+print("unitsPerEm:", upem, "numGlyphs:", ng, "with_outline:", nonempty)
+print("GSUB bytes:", glen, "share: %.2f%%" % (100.0 * glen / len(data)))
+print("glyf bytes:", tables["glyf"][1], "share: %.2f%%" % (100.0 * tables["glyf"][1] / len(data)))
+print("features:", feats)
+print("lookups:", nlooks, "extension_subtables:", ext)
+print("cmap4 segments:", segX2 // 2)</code></pre>
+<p>Expected output:</p>
+<pre><code>sha256: 7b4e6ae70ca9a248 bytes: 4530956
+unitsPerEm: 264 numGlyphs: 44467 with_outline: 1334
+GSUB bytes: 3444038 share: 76.01%
+glyf bytes: 121978 share: 2.69%
+features: [('Harf', 1), ('calt', 9773), ('ss01', 1)]
+lookups: 11369 extension_subtables: 13411
+cmap4 segments: 9</code></pre>
+<h2>76.01% is substitution rules, not outlines</h2>
+<p>The ledger is blunt. GSUB consumes 3,444,038 bytes (76.01%), while <code>glyf</code>, which draws the actual letters, gets 121,978 bytes (2.69%) — less than a tenth of GSUB. The <code>post</code> glyph-name table is 416,646 bytes and <code>GPOS</code> positioning is 269,592. Of 44,467 glyphs, only 1,334 have outlines (3.0%); the other 43,133 are empty and exist to hold state rather than ink.</p>
+<p>Inside GSUB: 11,369 lookups, every single one of type 7 (Extension). The 13,411 expanded extension subtables are all type 1 (Single substitution). Only three features exist: <code>calt</code> carries 9,773 lookups, with <code>Harf</code> and <code>ss01</code> at one each. Calling this a giant ligature set undersells it. It is a context-driven state transition table: every keystroke re-shapes the whole line, and hidden glyph IDs carry the virtual filesystem state that gets swapped into view as command output.</p>
+<p>Those numbers line up with the author's own HN comment: roughly 45k invisible glyphs, up to 20 passes, and about 16k substitution rules supported by Chrome of which roughly 14k were already in use. Our 13,411 extension subtables and 43,133 empty glyphs are the exact counts behind those approximations. Chrome's rule budget is more than four-fifths spent, so this is not an architecture with room for many more commands.</p>
+<h2>Why space plus a backslash replaces Enter</h2>
+<p>The usage instructions contain one genuinely strange rule: pressing Enter does nothing; type a space followed by &#92; to simulate it. A real newline splits the text into separate shaping runs, which breaks cross-line state transitions and wipes the machine. The whole session has to stay on one line of text, and the multi-line terminal picture is faked with the same glyph positioning and combining machinery fonts use to place accents. The header's <code>unitsPerEm = 264</code> and vertical bounding box <code>-12000..700</code> leave room to stack those visual lines downward.</p>
+<p>Worth being precise about what this is not: no syscall is executed and no real file is touched. The <code>cat</code> output exists only in the rendering layer. Copy that text into another editor with a normal font and you get back the commands you typed, nothing else. The <code>python3</code> entry is a joke branch in the state machine that replies telling you to try python2.7, not an interpreter.</p>
+<h2>Where it stops working</h2>
+<p>The project's own Issues page states the hard limits: sessions beyond about 20 lines can exhaust the host editor's memory, and deleting earlier commands sometimes recovers it; some features are not guaranteed on non-Unix hosts such as Windows, and Safari struggles with the browser demo. The <code>cmap</code> maps just 110 codepoints (100 ASCII plus 10 non-ASCII across 9 segments), so Chinese input has no glyph path at all. Browser caps on rule count and pass count are ceilings, not tunable knobs.</p>
+<p>There is also a security angle worth separating from the fun. Shellvetica is not RCE; it only changes what glyphs render. Font parsers themselves have a long history of CVEs, from CVE-2011-3402 to CVE-2020-27930. Handing a 4.3 MB font packed close to the browser's rule limit to the OS shaper is a stress test of that parser. Treating font files as inert static assets is the habit to rethink here.</p>
+<h2>A repeatable check for any font that seems to compute</h2>
+<p>Three command-level checks are enough: verify the sha256 prefix against the publisher's version tag; compare GSUB and <code>glyf</code> byte counts, since ordinary text fonts have far smaller GSUB than outlines and anything above 50% deserves a closer look; and subtract nonempty outlines from <code>maxp.numGlyphs</code> using <code>loca</code> — tens of thousands of empty glyphs means glyph IDs are being used as state bits. Shellvetica scores 7b4e6ae7, 76.01%, and 43,133 empty glyphs.</p>
+<p>A 264 unitsPerEm font turns a terminal into a typesetting side effect. It cannot run <code>ls</code> for you, but it makes one point very clearly: font shaping was never only about making letters look nicer.</p>""",
+"related": [["agent-browser and browser automation tooling", "blog/agent-browser-ai-2026/"], ["Modern Web guidance and browser feature gates", "blog/modern-web-guidance-agent-2026/"], ["Reproducing torrent infohashes with the standard library", "blog/deterministic-torrent-infohash-open-weights-2026/"]]
+},
+"agent-sandbox-runtime-wfp-gaps-2026": {
+"slug": "agent-sandbox-runtime-wfp-gaps-2026",
+"category": "security",
+"date": "2026-12-24",
+"updated": "2026-12-24",
+"tags": ["sandbox-runtime", "AI Agent sandbox", "WFP fence", "Firecracker vs gVisor"],
+"title": "Why an Agent Sandbox's WFP Fence Misses Its Own Tokens: Auditing srt 0.0.84 Against Firecracker and gVisor | DevTools Blog",
+"description": "anthropics/sandbox-runtime trended on GitHub on 2026-12-24. Its Windows WFP BLOCK is keyed on the srt-sandbox SID, attributed when a socket is created. We audit version 0.0.84's two documented residual paths, run a local check script, and compare the enforcement boundary with Firecracker and gVisor.",
+"keywords": "anthropics sandbox-runtime, srt 0.0.84, AI Agent sandbox, WFP fence bypass, Windows sandbox security, Firecracker vs gVisor, Agent sandbox isolation, how to configure sandbox-runtime, srt-sandbox account, how to audit an Agent sandbox, WFP token impersonation, CreateRestrictedToken bypass, Schannel restricted token, bubblewrap seccomp, allowNestedUserNamespaces, unshare EPERM Chromium, Agent sandbox tutorial, how to verify WFP egress fence, gVisor 295/385 syscalls, Firecracker 125ms, sandbox escape CVE 2026",
+"h1": "Why an Agent Sandbox's WFP Fence Misses Its Own Tokens: Auditing srt 0.0.84 Against Firecracker and gVisor",
+"summary": "The WFP BLOCK only recognizes the token in effect when a socket is created. Create the socket under a different token and the fence no longer recognizes the connection.",
+"body": """<p>On GitHub Trending for 2026-12-24, <code>anthropics/sandbox-runtime</code> gained 2,957 stars in a day (number 4, 11,650 total). The same day on Hacker News, E2B's Firecracker versus gVisor comparison for AI agent sandboxes sat at 181 points (published 12-17). Both point at one question: when you draw a boundary around an agent, what actually enforces it?</p>
+<p>Evidence first. On this Windows machine, <code>net user srt-sandbox</code> returns code 2 with system message 2221, user name not found; <code>shutil.which("bwrap")</code> is None; and <code>HKLM&#92;SOFTWARE&#92;sandbox-runtime</code> does not exist. So srt is not installed here, and every conclusion below comes from the source and bundled docs, not from a claimed live exploit. The source came from codeload as a 1,666,514-byte tarball containing 387 files, 29 of them <code>.rs</code>; <code>package.json</code> identifies <code>@anthropic-ai/sandbox-runtime</code> 0.0.84 under Apache-2.0.</p>
+<h2>The fence checks the socket-creation token, not the connect token</h2>
+<p>The Windows security model in the README is explicit. Machine-wide WFP filters sit at <code>FWPM_LAYER_ALE_AUTH_CONNECT_V4/V6</code>: one PERMIT for loopback inside the proxy port range (60080–60089 by default), and one BLOCK for connects whose token belongs to the <code>srt-sandbox</code> account. The attribution rule is the whole story: <b>the filtering engine attributes a connect to the token in effect when its socket was created</b>.</p>
+<p>That leaves two documented residuals. A sandboxed thread can impersonate <code>ANONYMOUS LOGON</code> before creating a socket; the resulting connect is not attributed to <code>srt-sandbox</code> and can reach the internet or any loopback service that trusts local callers on <code>127.0.0.0/8</code>. Or it can derive a copy of its own token with <code>CreateRestrictedToken</code> whose user SID is deny-only, or whose restricting SIDs no longer include the account SID, and create the socket under that copy; the BLOCK fails to match again. <code>initialize()</code> actually probes both paths on every start, but reports <code>anonymous-loopback</code> and <code>deny-only-user-sid</code> as warnings and <b>does not refuse to start</b>. The README's reasoning is practical: closing them requires a global filter on the anonymous token or inverting the policy to default-deny, which would affect every process on the host.</p>
+<p>Here is a runnable script that does the source census, checks the local machine, and models that attribution rule:</p>
+<pre><code>import json
+import os
+import shutil
+import subprocess
+import winreg
+
+ROOT = "sandbox-runtime-main"
+pkg = json.load(open(os.path.join(ROOT, "package.json"), encoding="utf-8"))
+files = 0
+rust = 0
+for base, dirs, names in os.walk(ROOT):
+    for name in names:
+        files += 1
+        if name.endswith(".rs"):
+            rust += 1
+readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+markers = ["anonymous-loopback", "deny-only-user-sid", "Schannel",
+           "allowNestedUserNamespaces", "mandatoryDenySearchDepth", "proxyAuthToken"]
+print("package:", pkg["name"], pkg["version"], pkg["license"])
+print("files:", files, "rust_files:", rust)
+print("markers:", {m: readme.count(m) for m in markers})
+
+rc = subprocess.run(["net", "user", "srt-sandbox"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+try:
+    winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, "SOFTWARE" + chr(92) + "sandbox-runtime")
+    reg = True
+except OSError:
+    reg = False
+bwrap = shutil.which("bwrap") or "absent"
+print("local: srt-sandbox_rc=%d wfp_reg=%s bwrap=%s" % (rc, reg, bwrap))
+
+cases = [
+    ("srt-sandbox", "srt-sandbox", "direct connect"),
+    ("ANONYMOUS LOGON", "ANONYMOUS LOGON", "impersonate anonymous before socket"),
+    ("deny-only SID copy", "deny-only SID copy", "CreateRestrictedToken before socket"),
+]
+for socket_token, connect_token, label in cases:
+    fenced = socket_token == "srt-sandbox"
+    print("  %-38s socket=%-13s connect=%-19s %s" % (
+        label, socket_token, connect_token, "BLOCKED" if fenced else "BYPASS"))</code></pre>
+<p>Expected output:</p>
+<pre><code>package: @anthropic-ai/sandbox-runtime 0.0.84 Apache-2.0
+files: 387 rust_files: 29
+markers: {'anonymous-loopback': 1, 'deny-only-user-sid': 1, 'Schannel': 5, 'allowNestedUserNamespaces': 4, 'mandatoryDenySearchDepth': 3, 'proxyAuthToken': 1}
+local: srt-sandbox_rc=2 wfp_reg=False bwrap=absent
+  direct connect                         socket=srt-sandbox   connect=srt-sandbox         BLOCKED
+  impersonate anonymous before socket    socket=ANONYMOUS LOGON connect=ANONYMOUS LOGON     BYPASS
+  CreateRestrictedToken before socket    socket=deny-only SID copy connect=deny-only SID copy  BYPASS</code></pre>
+<h2>What it does enforce: two-hop launch and a write-restricted token</h2>
+<p>To be fair, the Windows implementation of 0.0.84 is more carefully built than running a command as a normal user. The broker calls <code>CreateProcessWithLogonW</code> to start a runner as <code>srt-sandbox</code>, and the runner spawns the target under a restricted token inside a job object. That token's restricting SIDs are the sandbox account, Everyone, RESTRICTED, and one identifier per <code>allowWrite</code> root, so write rights granted to <code>BUILTIN&#92;Users</code> on ordinary directories do not leak through. Filesystem rules use additive inheriting ACEs, with an extra <code>FILE_DELETE_CHILD</code> DENY on the parent of <code>denyRead</code>/<code>denyWrite</code> targets so a rename cannot bypass them. Shell configs, <code>.git/hooks</code>, <code>.git/config</code>, and <code>.mcp.json</code> are mandatory write-denies; on Linux a ripgrep pass scans three levels deep by default (<code>mandatoryDenySearchDepth</code> is tunable from 1 to 10).</p>
+<p>On Linux the protection aims elsewhere. A seccomp filter refuses <code>unshare</code>, <code>clone</code> with user or mount namespace flags, <code>setns</code>, <code>mount</code>, <code>umount2</code>, and <code>pivot_root</code> with EPERM, and returns ENOSYS for <code>clone3</code> so runtimes fall back to <code>clone</code>. The reason is that a read-only bind mount only protects its own mount namespace: allowing a new user namespace lets the command unmount the restriction itself. The cost is equally concrete: Chromium and Electron namespace sandboxes, rootless podman and buildah, and nested bwrap fail with <code>EPERM</code> unless <code>allowNestedUserNamespaces: true</code> is set.</p>
+<h2>Putting Firecracker and gVisor on the same ledger</h2>
+<p>E2B's December 17 comparison describes two other enforcers. Firecracker boots a separate guest Linux kernel per sandbox; its published spec is at most 125 ms from <code>InstanceStart</code> to guest <code>/sbin/init</code> at 1 vCPU / 128 MiB, with at most 5 MiB of VMM thread overhead. gVisor runs a user-space Go kernel called Sentry that intercepts syscalls; on amd64 it fully or partially implements 295 of 385 syscalls, has no ext4 block filesystem, and disables <code>io_uring</code> by default. Both had host-reachable vulnerabilities in 2026: Firecracker's PwnEscape in October through the virtio-net/TAP path, and CVE-2026-122192 in November affecting v0.23.0 through v1.16.1 where restoring a file-memory-backed snapshot with balloon or virtio-mem let guest root read and write Firecracker process memory, fixed in v1.16.2 and v1.17.0; gVisor's CVE-2026-96812 through Gofer pass-through of <code>/dev/cuse</code>, and the December systrap plus directfs chain blocked in <code>release-20261130.0</code>.</p>
+<p>Stack the three layers and the boundary locations become obvious. srt on Windows relies on token identity plus a machine-wide WFP filter: it stops casual direct connects, not code that changes tokens. gVisor relies on syscall emulation with a 295/385 compatibility surface. Firecracker relies on hardware virtualization and a separate kernel, at the price of requiring KVM. Consider April's CVE-2026-31431, where <code>AF_ALG</code> wrote four bytes into the page cache of any readable file: plain containers were exposed, while Firecracker and gVisor confined the blast radius to their own layer. That is the argument for layering, not for faith in any single layer.</p>
+<h2>Where this approach does not hold</h2>
+<p>The README spells out the limits, and they belong in any design decision. On Windows the <code>srt-sandbox</code> account and group are one per machine, and kept write grants on <code>allowWrite</code> roots are readable by any sandboxed session including those started by other local users, so shared machines are out. SMB redirector traffic and WSL service traffic are not matched by the WFP filters. Schannel-based clients cannot obtain TLS credentials under a write-restricted token: <code>System32&#92;curl.exe</code>, <code>Invoke-WebRequest</code>, <code>dotnet restore</code>, <code>winget</code>, <code>cargo</code>, and git with the schannel backend all fail at HTTPS, and the docs state there is no in-sandbox fix. <code>proxyAuthToken</code> is visible in the runner's command line. On macOS, <code>allowAppleEvents</code> lets a sandboxed process launch arbitrary applications outside the sandbox with no prompt, removing code-execution isolation; on Linux, combining <code>allowAllUnixSockets</code> with <code>enableWeakerNestedSandbox</code> turns off the namespace restriction entirely. Finally, a domain allowlist containing <code>github.com</code> also permits pushing to any repository, which no filter can decide for you.</p>
+<p>Choosing a sandbox for agents is less about asking which one is secure and more about asking whether an attacker can replace the identity that the boundary depends on. Different answers lead to different designs.</p>""",
+"related": [["The OpenAI and Hugging Face agent sandbox escape", "blog/ai-agent-sandbox-escape-2026/"], ["Why delegation is the agent attack surface", "blog/delegation-attack-surface-2026/"], ["Underreporting in agent incident reports", "blog/agent-incident-report-gap-2026/"]]
+},
+
 
 "pymilvus-306-trusted-publishing-supply-chain-2026": {
     "slug": "pymilvus-306-trusted-publishing-supply-chain-2026",
