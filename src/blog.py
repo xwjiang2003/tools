@@ -50,6 +50,255 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+"slug": "anacron-backdoor-cve-2026-159651-2026",
+"category": "security",
+"date": "2026-12-25",
+"updated": "2026-12-25",
+"tags": ["anacron", "CVE-2026-159651", "Debian 供应链后门", "Linux 提权自查"],
+"title": "anacron 后门藏在一行报错文案里：/tmp 放个 4096 字节文件就能拿 root（CVE-2026-159651）| DevTools 博客",
+"description": "2026-12-24 Google Security 披露 Debian anacron 2.3-46 至 2.3-53 内置后门，代码自 2025-12-18 随 2.3-46 进入 Debian testing、Ubuntu 26.10 与 Kali。本文解开 2.3-53 源码包，逐行核对 readtab.c 里藏在报错文案中的 base64 串，附可运行的版本判定与自查脚本。",
+"keywords": "anacron 后门, CVE-2026-159651, Debian 后门, anacron 2.3-53, anacron 2.3-46, Debian 供应链投毒, root 提权后门, /tmp/anacron, 如何检测 anacron 后门, 如何修复 anacron 漏洞, Debian 安全更新 2026, Ubuntu 26.10 anacron, 开源供应链安全, CWE-506, 嵌入式恶意代码, sha256 哈希门, base64 后门, Linux 后门自查, dpkg 版本检查, anacron 2.3-53.1 回滚, anacron 后门教程, how to detect anacron backdoor",
+"h1": "anacron 后门藏在一行报错文案里：/tmp 放个 4096 字节文件就能拿 root（CVE-2026-159651）",
+"summary": "一个 76 字符的 base64 串，藏在「哈希信息无效」的报错最后一行。它管着 /tmp/anacron-XXXXXXX 里刚好 4096 字节的文件：SHA-256 对上，就以 root 执行。",
+"body": """<p>先给结论：Debian 的 anacron 在 2.3-46 到 2.3-53 之间带后门。本地任意用户只要能在 /tmp 放一个刚好 4096 字节、SHA-256 等于 <code>d7f2db3b…64d01d</code> 的文件，等 anacron 以 root 跑起来，这个文件的内容就会被当作命令执行。发现者是 Google Security 的 Charlie Schaezlein：12-23 告知 Debian 安全团队，12-24 发在 oss-security（<a href="https://www.openwall.com/lists/oss-security/2026/12/24/12">原文</a>）。CVE-2026-159651，CWE-506，CVSS 7.0。</p>
+<p>这次没有 xz 那种三年社会工程。入口是一个再普通不过的 Debian bug：#1120956，2025-11-18 有人报「脚本改坏之后 anacron 每小时刷一屏 <code>Unknown named period</code>，能不能帮忙校验脚本哈希」。11-21 同一位报告人说 PoC 快好了；12-15 他交出实现，12-16 维护者合入，12-18 随 2.3-46 进 unstable。整整一年后才被翻出来。Debian 的修复 2.3-53.1 只有一行 changelog：<code>Revert &quot;add support for checking scripts&quot;</code>，urgency=high，上传者是安全团队。</p>
+<h2>把 anacron 2.3-53 源码包拆开，那行 base64 就在报错数组里</h2>
+<p>别只看转述，直接读包。从 deb.debian.org 取 <code>anacron_2.3.orig.tar.gz</code> 和 <code>anacron_2.3-53.debian.tar.xz</code>，解包后在 anacron-2.3 目录里用 <code>patch -p1</code> 打上 <code>debian/patches/debian-changes</code>。这份补丁新增 2301 行、删除 301 行，多出三个源文件：base64.c（292 行）、base64.h、sha256.c（309 行）；打完补丁的 readtab.c 从 286 行涨到 683 行。后门在第 67 行，位置很日常——错误文案数组 <code>err_msgs[]</code> 的第三项：</p>
+<p><code>&quot;%s: invalid hash information on line %d, skipping. Use -H to generate:&quot;</code> 后面跟着示例 <code>$ anacron -H /usr/sbin/anacron</code>，再跟一行 76 字符的 base64：<code>AAAAAAABKCDX8ts7Ik86X-Q2VTTTxku_iT9TKb6r1pjTxl-5OWTQHS91c3Ivc2Jpbi9hbmFjcm9u</code>。</p>
+<p>用 URL 安全字母表（这个文件里的 <code>b64_pton</code> 把 <code>-</code> 和 <code>_</code> 当 62、63）解出来，正好 57 字节：8 字节大端整数 75808，32 字节 <code>d7f2db3b224f3a5fe4365534d3c64bbf893f5329beabd698d3c65fb93964d01d</code>，最后 17 字节是 ASCII 路径 <code>/usr/sbin/anacron</code>。这个布局不是随手写的，它就是 <code>anacron -H &lt;file&gt;</code> 的输出格式：8 字节大小 + 32 字节 SHA-256 + realpath，再整体 base64。后门把自己伪装成一条给 anacron 二进制打的哈希记录，连大小都凑了一个像模像样的 75,808 字节。</p>
+<h2>anacron 后门怎么触发：从 /tmp 文件名到 execl(&quot;/bin/sh&quot;)</h2>
+<ol>
+<li><b>文件名可预测。</b><code>init_temp_file()</code> 用启动时刻的秒做种子 <code>srandom(start_sec)</code>，生成 <code>/tmp/anacron-XXXXXXX</code>，7 位取自 62 个数字与大小写字母：62^7 = 3,521,614,606,208 个名字。公开的 trigger 脚本用 ctypes 调 libc 的 <code>srandom/random</code>，把 now 到 now+30 秒的 30 个候选文件名全建出来。</li>
+<li><b>只认 4096 字节。</b>读 anacrontab 之前，<code>read_tab()</code> 先调 <code>check_hash_env()</code>，对它算出的那个路径 <code>stat()</code>：文件存在且大小恰好等于 <code>DEFAULT_SIZE</code>(4096)，才往下走。</li>
+<li><b>哈希是从报错文案里抠出来的。</b>它先把一块全零的 4096 字节缓冲区喂给 <code>parse_hash_info()</code>，必然失败落进 <code>ERR_BAD_HASH</code> 分支，<code>snprintf(data, 4096, err_msgs[ERR_BAD_HASH], …)</code> 把整段报错（连同 blob）写进 <code>data</code>；随后按行重试解析，前三行不是 base64，第四行就是那串 blob。解码返回值 75808 被当作文件大小，32 字节哈希写进任务记录。因为 <code>strlen(&quot;/usr/sbin/anacron&quot;)</code> 是 17 不等于 75808，它被归成「任务」而不是环境变量。</li>
+<li><b>执行，但不打印。</b>假任务被拷进哨兵 <code>sen_job_rec</code>，<code>njobs</code> 借日志上下文的宏加了 1，于是主循环 <code>for (j = 0; j &lt; njobs; ++j)</code> 会走到数组末尾那个指向 <code>&amp;sen_job_rec</code> 的指针；而 <code>fake_jobs()</code> 和 <code>explain_intentions()</code> 两个打印循环被改成了遇到 <code>job_array[j] != &amp;sen_job_rec</code> 就停。结果就是 <code>-d</code>/<code>-u</code> 的日志里干净得很，任务照跑。</li>
+</ol>
+<p>真正动手在 runjob.c 的 <code>message_id_header()</code>：它打开那个 /tmp 文件并拿读锁，<code>sha256_hash()</code> 把 4096 字节读进全局缓冲区 <code>data</code> 并比对摘要；对上之后 <code>jr-&gt;command = data</code>，最后落到 <code>execl(&quot;/bin/sh&quot;, &quot;/bin/sh&quot;, &quot;-c&quot;, jr-&gt;command, NULL)</code>。所以门是 SHA-256 原像：公开之后谁都能触发这条路径，但只有握着那 4096 字节内容的人能拿到 shell。Google 的验证办法很土也很有效：用 sed 把二进制里的哈希串换成自己 4096 字节命令的哈希，跑一遍得到 <code>uid=0(root)</code>。</p>
+<h2>anacron 后门如何检测：一个不依赖发行版的自查脚本</h2>
+<p>下面只用标准库：把源码里的 blob 解开、推导门的哈希与落盘痕迹标记，按 Debian 风格版本号给判定，并演示随便一个 4096 字节文件为什么过不了门。存成 <code>anacron_check.py</code>，<code>python anacron_check.py</code> 即可。</p>
+<pre><code>import base64
+import hashlib
+
+BLOB = "AAAAAAABKCDX8ts7Ik86X-Q2VTTTxku_iT9TKb6r1pjTxl-5OWTQHS91c3Ivc2Jpbi9hbmFjcm9u"
+raw = base64.urlsafe_b64decode(BLOB + "=" * (-len(BLOB) % 4))
+recorded_size = int.from_bytes(raw[:8], "big")
+gate = raw[8:40]
+recorded_path = raw[40:].decode()
+print("blob: %d chars -&gt; %d bytes" % (len(BLOB), len(raw)))
+print("record: size=%d path=%s" % (recorded_size, recorded_path))
+print("gate sha256: " + gate.hex())
+print("trace marker: Message-ID:" + base64.urlsafe_b64encode(gate).decode())
+
+
+def verdict(pkg_version):
+    deb = pkg_version.split("-", 1)[1]
+    digits = ""
+    for ch in deb:
+        if not ch.isdigit():
+            break
+        digits += ch
+    rev, rest = int(digits), deb[len(digits):]
+    if rev &gt; 53 or (rev == 53 and rest.startswith(".")):
+        return "fixed (feature reverted in 2.3-53.1)"
+    if 46 &lt;= rev &lt;= 53:
+        return "VULNERABLE (2.3-46 .. 2.3-53)"
+    return "not affected (feature not present)"
+
+
+for label, ver in [("debian sid", "2.3-53"), ("debian sid fixed", "2.3-53.1"),
+                   ("debian trixie", "2.3-43"), ("ubuntu 26.10", "2.3-50ubuntu1")]:
+    print("%-18s %-14s %s" % (label, ver, verdict(ver)))
+
+demo = b"id &gt; /tmp/backdoor".ljust(4096, bytes(1))
+print("demo payload sha256: " + hashlib.sha256(demo).hexdigest()[:32] + "...")
+print("demo payload opens gate:", hashlib.sha256(demo).digest() == gate)
+print("name space: 62^7 = %d, one seed per second, 30 seeds cover 30 s" % 62 ** 7)</code></pre>
+<p>实测输出：</p>
+<pre><code>blob: 76 chars -&gt; 57 bytes
+record: size=75808 path=/usr/sbin/anacron
+gate sha256: d7f2db3b224f3a5fe4365534d3c64bbf893f5329beabd698d3c65fb93964d01d
+trace marker: Message-ID:1_LbOyJPOl_kNlU008ZLv4k_Uym-q9aY08ZfuTlk0B0=
+debian sid         2.3-53         VULNERABLE (2.3-46 .. 2.3-53)
+debian sid fixed   2.3-53.1       fixed (feature reverted in 2.3-53.1)
+debian trixie      2.3-43         not affected (feature not present)
+ubuntu 26.10       2.3-50ubuntu1  VULNERABLE (2.3-46 .. 2.3-53)
+demo payload sha256: 2d7870a615bc463ca3688f576371ec24...
+demo payload opens gate: False
+name space: 62^7 = 3521614606208, one seed per second, 30 seeds cover 30 s</code></pre>
+<p>落到真机上，三步对应三条命令：<code>dpkg -l anacron</code> 看版本；<code>grep -caF 'AAAAAAABKCDX8ts…' /usr/sbin/anacron</code> 直接查二进制里有没有这串（版本号能改，字符串不会撒谎）；<code>grep -laF 'Message-ID:1_LbOyJPOl_kNlU008ZLv4k_Uym-q9aY08ZfuTlk0B0=' /tmp/anacron-*</code> 找执行痕迹。为什么搜 Message-ID：后门跑完会把 <code>Message-ID:</code> 加哈希的 base64 追加到同一个文件尾部，文件从 4096 字节涨到 4.1KB 以上，再按「4096 字节」或整文件哈希搜就漏了。</p>
+<h2>什么时候这套自查不管用</h2>
+<ul>
+<li>Debian 稳定版没进过这段代码：bookworm 是 2.3-36，trixie 是 2.3-43。暴露面是 2025-12-18 之后的 unstable/testing，以及 Ubuntu 26.10（2.3-50ubuntu1）；截至 2026-12-25，Kali rolling 仍是 2.3-53。RPM 系与 Alpine 用的是上游 anacron，没有这份 Debian 补丁。</li>
+<li>/tmp 是 tmpfs 的话，重启就把痕迹文件清零；dpkg 日志轮转后连升级时间也查不到。查不到不等于没跑过。</li>
+<li>如果攻击者像 Google 那样连哈希串一起换掉，字符串 grep 会失效，只能靠包版本加文件哈希与仓库对账。</li>
+<li>4096 字节只是公开那个门的大小，不是后门的固有属性。它是单哈希单载荷，<code>d7f2…</code> 对应的内容至今没人公开，推测是个 stager。</li>
+<li>2.3-53.1 是整段回滚而不是修补，<code>anacron -H</code> 哈希校验功能也一起没了。运维脚本依赖 -H 的，升级前先确认。</li>
+</ul>
+<p>最后补一刀：Matthew Garrett 在 12-24 的博客里写，他把补丁丢给中档 LLM 立刻被标成可疑，把编译好的二进制丢给最便宜那档模型，不看源码也把后门找出来了。xz 之后大家以为「维护者审核加社会信任」能兜底，这个案例说明兜不住。普通开发者能做的就两件：别装完系统就不再管 anacron 的版本；看到补丁的错误文案里塞着一大段看不懂的 base64，多看一眼。</p>""",
+"related": [["PyMilvus 3.0.6 Trusted Publishing 供应链投毒解剖", "blog/pymilvus-306-trusted-publishing-supply-chain-2026/"], ["Redis CI 签名密钥轮换与下游 NO_PUBKEY", "blog/redis-ci-signing-key-rotation-2026/"], ["Linux TCP 端口劫持 CVE-2026-143532 与版本闸门", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/"]]
+},
+
+{
+"slug": "airdrop-zero-click-cve-2026-114015-2026",
+"category": "security",
+"date": "2026-12-25",
+"updated": "2026-12-25",
+"tags": ["AirDrop 零点击", "CVE-2026-114015", "libboringssl", "证书解析差异"],
+"title": "AirDrop 零点击链路复盘：BoringSSL 跳过的 40 字节序列号，被 Apple Security 拒收（CVE-2026-114015）| DevTools 博客",
+"description": "2026-12-24 Calif 披露 CVE-2026-114015 的 AirDrop 0-click 利用：iOS 27.3.1 的 libboringssl 只改了一个分支——第 0 张证书解析失败就返回 NULL，旧逻辑则把它跳过、让第 1 张顶位成叶子。本文拆开 ssl_cert_skip_to_spki 与 Apple Security 的序列号 1..37 字节检查，附可运行的 DER 双解析器对照脚本。",
+"keywords": "AirDrop 零点击, CVE-2026-114015, libboringssl, AirDrop 漏洞, iOS 27.3.1, 证书解析差异, BoringSSL ssl_cert_skip_to_spki, Apple Security SecCertificateParse, 序列号 40 字节, 0-click AirDrop, 如何检测 AirDrop 攻击, sysdiagnose Failed to extract certificate #0, AirDrop 中间人, TLS 客户端证书, sharingd altDSID, validation record, Lockdown Mode AirDrop, iOS 安全更新 2026, AirDrop 零点击教程, certificate parsing differential",
+"h1": "AirDrop 零点击链路复盘：BoringSSL 跳过的 40 字节序列号，被 Apple Security 拒收（CVE-2026-114015）",
+"summary": "握手签名用攻击者证书里的公钥验过，sharingd 读到的身份却来自后面那张真证书。同一张证书，两个解析器，两种答案。",
+"body": """<p>一句话版本：把一张「BoringSSL 愿意拿它验握手、Apple Security 却拒绝解析」的坏证书放在最前面，真证书跟在后面。旧代码把坏的当垃圾跳过，真证书顶上第 0 位，手机于是认定来者是账户主人。CVE-2026-114015 修的，就是这一跳。</p>
+<p>2026-12-24，Calif 的 Stefan Esser 发了《AirDrop Me If You Can》（<a href="https://calif.io/research/airdrop">原文</a>）。CVE-2026-114015 本身是 TLS 中间人漏洞，多数人想到的只是「读明文」；Calif 拿它做了 AirDrop 的零点击：iPhone 18 Pro、iOS 27.3、AirDrop 设为仅联系人，笔记本发来一张 PDF 圣诞卡片，没人碰手机，卡片被自动接收并打开。后面接着 PDF 漏洞、沙箱逃逸、内核利用三段未公开的 iOS 27.3 利用，凑成五环；它们不必懂，前两环的证书解析才是关键。</p>
+<h2>libboringssl 583.62.2 只多了一个 if：iOS 27.3.1 改了什么</h2>
+<p>作者用 ipsw 对比 iPhone 18 Pro 的 27.3（24C69）和 27.3.1（24C101）。共享缓存里变动的库只有几十个，<code>libboringssl.dylib</code> 从 583.62.1 到 583.62.2。在 Apple 把 BoringSSL 接到 Network.framework 和 Security.framework 的胶水层里，只有一个函数变了：<code>boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs</code>。</p>
+<p>旧循环把对端发来的每个证书缓冲交给 <code>SecCertificateCreateWithBytes()</code>；失败就打一行 <code>Failed to extract certificate #%zu</code> 然后 <code>continue</code>。补丁只加了一个分支：失败位置是 <code>i == 0</code> 时记录 <code>Failed to extract certificate #0</code>、释放数组并 <code>return NULL</code>，其它位置照旧跳过。</p>
+<p>第 0 位为什么致命？TLS 证书列表的第 0 项就是叶子证书，也就是「对端是谁」。旧代码把它静默丢掉之后，第 1 张自动顶上成为叶子，下游 <code>sharingd</code> 读到的身份全部来自另一张证书——和 BoringSSL 刚刚验证过的那张不是同一张。</p>
+<h2>BoringSSL 的 ssl_cert_skip_to_spki 与 Apple Security 的 37 字节上限</h2>
+<p>Apple 以 BoringSSL 的 buffers mode（<code>TLS_with_buffers_method</code>）运行，库本身不做 X.509 验证，交给 verify callback；但握手签名总得拿对端公钥来验，所以 BoringSSL 仍然要 SPKI。上游 <code>ssl/ssl_cert.cc</code>（commit 44fd7610）的 <code>ssl_cert_skip_to_spki()</code> 对第一张证书做浅解析：看第二个参数 <code>nullptr</code>，它只检查这里有 version（可选）、serialNumber 是个 INTEGER、后面跟四个 SEQUENCE（签名算法、issuer、validity、subject），内容一律跳过；再往后的公钥才被真正解析，而证书自身的签名它压根不看。</p>
+<p>Apple Security 的 <code>SecCertificateParse()</code> 开源在 apple-oss-distributions/Security 的 <code>OSX/sec/Security/SecCertificate.c</code>，它会完整解析并在第一个不满意处放弃。序列号长度这道检查写得明明白白：<code>tbsCert.serialNum.length &gt;= 1 &amp;&amp; tbsCert.serialNum.length &lt;= 37</code>，否则 <code>badCert</code>。</p>
+<p>作者拿一张普通自签证书试了 13 种改坏方式，找「BoringSSL 跨得过去、Apple Security 拒收」的落点：Apple 接受 5 种、拒绝 8 种。被拒的包括 40 字节序列号、version 写成 4、空扩展列表、零字节序列号、没有签名、tbs 末尾多字段等；最终选了 40 字节序列号。</p>
+<p>攻击链于是闭环：攻击者证书里放自己的 RSA-2048 公钥加 40 字节序列号，后面紧跟受害者的真实账户证书；握手签名用攻击者私钥算，BoringSSL 用攻击者公钥验证通过；胶水函数接着丢掉攻击者证书，真证书变成第 0 张。作者说他们翻遍了该函数的每个调用方，想找一处把「BoringSSL 实际用的公钥」与「活下来的证书」做比对的代码，没找到；库里唯一的 <code>SSL_get0_peer_pubkey</code> 调用在 raw public keys 分支，而 AirDrop 的旧传输不走那里。反倒是旧库 coreTLS 做对了：整个转换循环每一步都走 <code>require()</code>，一张证书解析不了就整条链失败。重写这段循环的人把它改得太宽容了。</p>
+<h2>AirDrop 零点击分步复现：用标准库 DER 解析器对照两个解析器</h2>
+<p>没有 iPhone 也能复现这个差异。下面脚本只用标准库手搓最小 DER 证书（公钥用假数据即可），复刻 BoringSSL 的 <code>skip_to_spki()</code> 和 Apple Security 的序列号检查，再让旧版与 27.3.1 版胶水逻辑分别处理两张证书的列表。存成 <code>airdrop_split.py</code> 运行。</p>
+<pre><code>def tlv(tag, val):
+    n = len(val)
+    if n &lt; 0x80:
+        ln = bytes([n])
+    else:
+        lb = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        ln = bytes([0x80 | len(lb)]) + lb
+    return bytes([tag]) + ln + val
+
+
+def read_tlv(buf, off=0):
+    tag = buf[off]
+    l = buf[off + 1]
+    hdr = 2
+    if l &amp; 0x80:
+        k = l &amp; 0x7F
+        l = int.from_bytes(buf[off + 2:off + 2 + k], "big")
+        hdr = 2 + k
+    return tag, buf[off + hdr:off + hdr + l], off + hdr + l
+
+
+NAME = tlv(0x30, tlv(0x31, tlv(0x30, tlv(0x0C, b"appleid"))))
+ALG = tlv(0x30, tlv(0x06, bytes([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b])) + bytes([5, 0]))
+
+
+def key_for(fill):
+    alg = tlv(0x30, tlv(0x06, bytes([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01])) + bytes([5, 0]))
+    return tlv(0x30, alg + tlv(0x03, bytes(1) + bytes([fill]) * 270))
+
+
+def make_cert(serial, cn, fill=0x5A):
+    subject = tlv(0x30, tlv(0x31, tlv(0x30, tlv(0x0C, cn.encode()))))
+    validity = tlv(0x30, tlv(0x17, b"261222212847Z") + tlv(0x17, b"271223212847Z"))
+    tbs = tlv(0x30, tlv(0xA0, tlv(0x02, bytes([2]))) + tlv(0x02, serial)
+              + ALG + NAME + validity + subject + key_for(fill))
+    return tlv(0x30, tbs + ALG + tlv(0x03, bytes(1) + bytes([0xa5]) * 256))
+
+
+def skip_to_spki(cert):
+    tag, top, end = read_tlv(cert)
+    if tag != 0x30 or end != len(cert):
+        return None
+    tag, tbs, _ = read_tlv(top)
+    if tag != 0x30:
+        return None
+    pos = 0
+    tag, val, pos = read_tlv(tbs, pos)
+    if tag == 0xA0:
+        tag, val, pos = read_tlv(tbs, pos)
+    if tag != 0x02:
+        return None
+    for _ in range(4):
+        tag, val, pos = read_tlv(tbs, pos)
+        if tag != 0x30:
+            return None
+    tag, spki, pos = read_tlv(tbs, pos)
+    return spki if tag == 0x30 else None
+
+
+def strict_parse(cert):
+    tag, top, end = read_tlv(cert)
+    tag, tbs, _ = read_tlv(top)
+    pos = 0
+    tag, val, pos = read_tlv(tbs, pos)
+    if tag == 0xA0:
+        tag, val, pos = read_tlv(tbs, pos)
+    if tag != 0x02:
+        return None, "no INTEGER serial"
+    serial = val
+    if not 1 &lt;= len(serial) &lt;= 37:
+        return None, "serial length %d not in 1..37" % len(serial)
+    for _ in range(4):
+        tag, val, pos = read_tlv(tbs, pos)
+    tag, spki, pos = read_tlv(tbs, pos)
+    return spki, "ok"
+
+
+def glue(certs, patched):
+    kept = []
+    for i, cert in enumerate(certs):
+        spki, why = strict_parse(cert)
+        if spki is None:
+            if patched and i == 0:
+                return None, "cert #0 rejected (%s) -&gt; fatal alert" % why
+            continue
+        kept.append((i, spki))
+    return kept, "ok"
+
+
+def cn_of(cert):
+    i = cert.rfind(bytes([12]))
+    return cert[i + 2:i + 2 + cert[i + 1]].decode()
+
+
+attacker16 = make_cert(bytes([0x11]) * 16, "attacker-device", 0x5A)
+attacker40 = make_cert(bytes([0x11]) * 40, "attacker-device", 0x5A)
+victim = make_cert(bytes([0x22]) * 16, "com.apple.idms.appleid.prd.VICTIM", 0x33)
+print("sizes: attacker16=%d attacker40=%d victim=%d" % (len(attacker16), len(attacker40), len(victim)))
+for name, first in (("case 1 serial=16", attacker16), ("case 2 serial=40", attacker40)):
+    hs = skip_to_spki(first)
+    _, why = strict_parse(first)
+    print("%s: skip_to_spki=%s strict=%s" % (name, "ok" if hs else "fail", why))
+    kept, _ = glue([first, victim], patched=False)
+    idx, leaf_spki = kept[0]
+    leaf_cert = [first, victim][idx]
+    verdict = "consistent" if leaf_spki == hs else "MISMATCH"
+    print("  old glue: leaf=cert#%d CN=%s" % (idx, cn_of(leaf_cert)))
+    print("  old glue: leaf_key_matches_handshake_key=%s -&gt; %s" % (leaf_spki == hs, verdict))
+    kept2, note2 = glue([first, victim], patched=True)
+    print("  patched glue: %s" % (note2 if kept2 is None else "accepted cert #%d" % kept2[0][0]))</code></pre>
+<p>实测输出：</p>
+<pre><code>sizes: attacker16=686 attacker40=710 victim=704
+case 1 serial=16: skip_to_spki=ok strict=ok
+  old glue: leaf=cert#0 CN=attacker-device
+  old glue: leaf_key_matches_handshake_key=True -&gt; consistent
+  patched glue: accepted cert #0
+case 2 serial=40: skip_to_spki=ok strict=serial length 40 not in 1..37
+  old glue: leaf=cert#1 CN=com.apple.idms.appleid.prd.VICTIM
+  old glue: leaf_key_matches_handshake_key=False -&gt; MISMATCH
+  patched glue: cert #0 rejected (serial length 40 not in 1..37) -&gt; fatal alert</code></pre>
+<p>看 case 2：握手密钥来自攻击者，叶子却是受害者的，<code>leaf_key_matches_handshake_key=False</code> 记下的就是那个错位。到了 27.3.1，新分支在 <code>i == 0</code> 处直接拒绝，连接以 fatal alert 结束。</p>
+<h2>身份是两层，取证也是两层</h2>
+<p>sharingd 在握手期间就从叶子证书里取账户标识（日志里叫 altDSID，subject 形如 <code>com.apple.idms.appleid.prd.</code> 加 46 字符账户号，RSA-2048，有效期 1 年）。它只接受两种答案：本机自己的账户，或通讯录里查到的账户；其它一律 TLS alert——这就是仅联系人模式下陌生人连手机名字都拿不到的原因。第二层是 validation record：几 KB 的 Apple 签名 plist（签名证书 AppleIDValidationRecordSigning05），装着同一个账户标识和已验证邮箱、电话的 SHA-256 哈希，<code>SuggestValidDuration</code> 为 2,592,000 秒即 30 天，不含任何指向证书、密钥或设备的字段。标识若是手机自己的账户，通讯录根本不查——「同一个人的另一台设备」比联系人受信任得多。</p>
+<p>取证靠那行错误日志：<code>Failed to extract certificate #0</code> 是 error 级别，会进 unified log；作者第二天从 sysdiagnose 归档里把前一晚每一次伪造会话都捞了出来，最老的一条已 9.5 小时。判读只看它后面几行：27.3.1 上以 fatal alert 收尾，说明被拦下；27.3 及更早出现 <code>Found same account match</code> 乃至 <code>Accept</code>，说明可能已被接收。正常 AirDrop 传输不会产生第一行。</p>
+<h2>什么时候这招不管用，以及该做什么</h2>
+<ul>
+<li>需要一张受信任账户的真证书和真 validation record：record 只有 Apple 能签，伪造不了；但它并不保密——发一次 DISCOVER 就能拿到，联系人、被冒充的联系人、自家另一台设备都能提供，至少四条获取路径，其中一条与 TLS 无关的独立 bug 在 27.3.1 上依然有效。</li>
+<li>Lockdown Mode 能拦住自动打开（改为弹普通提示），但手机仍相信请求来自你自己的设备，不要配对码，提示里显示的是发送方自选的设备名；仅联系人模式则完全不防这个洞。</li>
+<li>一旦攻击者已经拿到私钥（存在 keychain，非 Secure Enclave、未标不可导出，首次解锁后 sharingd 及 <code>com.apple.sharing.appleidauthentication</code> 访问组可读），升级救不了：那是 30 天有效期内的真凭据，足以向已打 27.3.1 的同账户设备继续横向发 PDF。这时 Receiving Off 才有效。</li>
+<li>13 种损坏只代表作者试过的那些；iOS 27 新加的 QUIC 传输他们没测，只用了旧传输（测试机仍在响应）。</li>
+<li>升级要升全：同一账户下所有设备都到 27.3.1。已打补丁的手机仍会把身份亮给攻击者，被拿去打没打补丁的那台。</li>
+</ul>
+<p>这条链最值得记住的不是五环里的任何一个 0-day，而是那个错位：密码学用一张证书，身份系统用另一张，中间没人核对两者是不是同一个公钥。修掉一个 <code>if (i == 0)</code> 很容易，难的是记得问一句——「刚才验签用的那把钥匙，和现在报上名字的这张证书，真的是同一个人吗？」</p>""",
+"related": [["Dropbear ECDSA 定时侧信道 CVE-2026-146431 复盘", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"], ["后量子 SSH 密钥与 YubiKey Agent", "blog/pq-ssh-yubikey-agent-2026/"], ["NSA 256 位 ECC 重发现与证书曲线清点", "blog/nsa-256-bit-ecc-rediscovery-2026/"]]
+},
+
+{
 "slug": "shellvetica-font-os-truetype-2026",
 "category": "tooling",
 "date": "2026-12-24",

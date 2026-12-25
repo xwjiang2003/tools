@@ -6,6 +6,254 @@
 """
 
 ARTICLES_EN = {
+"anacron-backdoor-cve-2026-159651-2026": {
+"slug": "anacron-backdoor-cve-2026-159651-2026",
+"category": "security",
+"date": "2026-12-25",
+"updated": "2026-12-25",
+"tags": ["anacron", "CVE-2026-159651", "Debian supply chain", "root backdoor detection"],
+"title": "The anacron backdoor hid inside an error string: drop a 4,096-byte file in /tmp and get root (CVE-2026-159651) | DevTools Blog",
+"description": "On 2026-12-24 Google Security disclosed a backdoor in Debian anacron 2.3-46 through 2.3-53, shipped since 2025-12-18 in Debian testing, Ubuntu 26.10 and Kali. This post unpacks the 2.3-53 source package, walks readtab.c line by line, and ships a runnable audit script.",
+"keywords": "anacron backdoor, CVE-2026-159651, Debian backdoor, anacron 2.3-53, anacron 2.3-46, Debian supply chain attack, root backdoor, /tmp/anacron, how to detect anacron backdoor, how to fix anacron vulnerability, Debian security update 2026, Ubuntu 26.10 anacron, open source supply chain security, CWE-506, embedded malicious code, sha256 gate, base64 backdoor, Linux backdoor check, dpkg version check, anacron 2.3-53.1 revert, anacron backdoor tutorial",
+"h1": "The anacron backdoor hid inside an error string: drop a 4,096-byte file in /tmp and get root (CVE-2026-159651)",
+"summary": "A 76-character base64 blob sits on the last line of the invalid-hash error message. It gates a /tmp/anacron-XXXXXXX file of exactly 4,096 bytes: hash matches, run it as root.",
+"body": """<p>The short version: Debian's anacron shipped a backdoor from 2.3-46 through 2.3-53. Any local user who can drop a file in /tmp that is exactly 4,096 bytes and hashes to <code>d7f2db3b...64d01d</code> gets its contents executed as root the next time anacron runs. Charlie Schaezlein of Google Security found it, told Debian security on 2026-12-23, and posted to oss-security on 2026-12-24 (<a href="https://www.openwall.com/lists/oss-security/2026/12/24/12">archive</a>). It is CVE-2026-159651, CWE-506, CVSS 7.0.</p>
+<p>No three-year social engineering campaign this time. The way in was an ordinary Debian bug: #1120956, filed 2025-11-18 by someone whose broken script made anacron flood the journal with <code>Unknown named period</code> every hour, asking for a way to hash-check job scripts. On 11-21 the same reporter said a proof of concept was almost ready. The patch landed on 12-16, reached unstable as 2.3-46 on 12-18, and stayed for a year. Debian's fix, 2.3-53.1, has one line of changelog: <code>Revert &quot;add support for checking scripts&quot;</code>, urgency=high, uploaded by the security team.</p>
+<h2>Inside anacron 2.3-53: the base64 blob lives in the error-message array</h2>
+<p>Skip the summaries and read the package. Pull <code>anacron_2.3.orig.tar.gz</code> and <code>anacron_2.3-53.debian.tar.xz</code> from deb.debian.org, unpack, and apply <code>debian/patches/debian-changes</code> with <code>patch -p1</code>. That patch adds 2,301 lines and removes 301, including three new source files: base64.c (292 lines), base64.h and sha256.c (309 lines). The patched readtab.c grows from 286 to 683 lines. The backdoor is at line 67, inside <code>err_msgs[]</code>, and it looks utterly routine: the third entry, the one explaining an invalid hash. It reads like sample output of <code>anacron -H /usr/sbin/anacron</code> and ends with a 76-character base64 string:</p>
+<p><code>AAAAAAABKCDX8ts7Ik86X-Q2VTTTxku_iT9TKb6r1pjTxl-5OWTQHS91c3Ivc2Jpbi9hbmFjcm9u</code>.</p>
+<p>Decode it with the URL-safe alphabet (the bundled <code>b64_pton</code> maps <code>-</code> and <code>_</code> to 62 and 63) and you get exactly 57 bytes: a big-endian 75808, the 32 bytes <code>d7f2db3b224f3a5fe4365534d3c64bbf893f5329beabd698d3c65fb93964d01d</code>, then the ASCII path <code>/usr/sbin/anacron</code>. That layout is the output format of <code>anacron -H &lt;file&gt;</code>: 8-byte size, 32-byte SHA-256, realpath, base64-encoded. The blob poses as a hash record for the anacron binary, down to a plausible 75,808-byte size.</p>
+<h2>How the anacron backdoor triggers: from a /tmp filename to execl(&quot;/bin/sh&quot;)</h2>
+<ol>
+<li><b>The filename is predictable.</b><code>init_temp_file()</code> seeds <code>srandom(start_sec)</code> with the startup second and generates <code>/tmp/anacron-XXXXXXX</code>, seven characters from 62 alphanumerics: 62^7 = 3,521,614,606,208 names. Google's trigger script calls libc <code>srandom/random</code> through ctypes for the next 30 seconds and pre-creates all 30 candidate names.</li>
+<li><b>Only 4,096 bytes pass.</b>Before parsing anacrontab, <code>read_tab()</code> calls <code>check_hash_env()</code>, which <code>stat()</code>s that path and proceeds only if the size is exactly <code>DEFAULT_SIZE</code> (4096).</li>
+<li><b>The hash is reconstructed from the error text.</b>The function feeds a zeroed 4,096-byte buffer to <code>parse_hash_info()</code>, which fails with <code>ERR_BAD_HASH</code>; <code>snprintf(data, 4096, err_msgs[ERR_BAD_HASH], ...)</code> then copies the whole message, blob included, into <code>data</code>. A loop retries line by line: the first three lines are not base64, the fourth is the blob. Its return value, 75808, is taken as the file size and the 32 bytes are stored as the job hash. Because <code>strlen(&quot;/usr/sbin/anacron&quot;)</code> is 17 and not 75808, the record is classified as a job rather than an environment variable.</li>
+<li><b>It runs but never prints.</b>The fake job is copied into the sentinel <code>sen_job_rec</code> and <code>njobs</code> is bumped by one through the logging-context macros, so the main loop <code>for (j = 0; j &lt; njobs; ++j)</code> reaches the trailing pointer to <code>&amp;sen_job_rec</code>. Meanwhile <code>fake_jobs()</code> and <code>explain_intentions()</code> were changed to stop at <code>job_array[j] != &amp;sen_job_rec</code>. <code>-d</code> and <code>-u</code> output stays clean; the job still launches.</li>
+</ol>
+<p>The execution itself is in runjob.c, <code>message_id_header()</code>: it opens the /tmp file and takes a read lock, <code>sha256_hash()</code> reads 4,096 bytes into the global <code>data</code> buffer and compares the digest. On a match, <code>jr-&gt;command = data</code>, and the path ends at <code>execl(&quot;/bin/sh&quot;, &quot;/bin/sh&quot;, &quot;-c&quot;, jr-&gt;command, NULL)</code>. The gate is a SHA-256 preimage: after disclosure anyone can trigger the path, but only the holder of the exact 4,096 bytes gets a shell. Google verified it the blunt way: a <code>sed</code> swap of the hash string for the hash of their own 4,096-byte command, then ran it and got <code>uid=0(root)</code>.</p>
+<h2>How to detect the anacron backdoor: a distro-agnostic audit script</h2>
+<p>Everything below is stdlib. It decodes the blob from the source, derives the gate hash and the on-disk trace marker, maps Debian-style versions to a verdict, and shows why an arbitrary 4,096-byte file cannot pass. Save as <code>anacron_check.py</code> and run <code>python anacron_check.py</code>.</p>
+<pre><code>import base64
+import hashlib
+
+BLOB = "AAAAAAABKCDX8ts7Ik86X-Q2VTTTxku_iT9TKb6r1pjTxl-5OWTQHS91c3Ivc2Jpbi9hbmFjcm9u"
+raw = base64.urlsafe_b64decode(BLOB + "=" * (-len(BLOB) % 4))
+recorded_size = int.from_bytes(raw[:8], "big")
+gate = raw[8:40]
+recorded_path = raw[40:].decode()
+print("blob: %d chars -&gt; %d bytes" % (len(BLOB), len(raw)))
+print("record: size=%d path=%s" % (recorded_size, recorded_path))
+print("gate sha256: " + gate.hex())
+print("trace marker: Message-ID:" + base64.urlsafe_b64encode(gate).decode())
+
+
+def verdict(pkg_version):
+    deb = pkg_version.split("-", 1)[1]
+    digits = ""
+    for ch in deb:
+        if not ch.isdigit():
+            break
+        digits += ch
+    rev, rest = int(digits), deb[len(digits):]
+    if rev &gt; 53 or (rev == 53 and rest.startswith(".")):
+        return "fixed (feature reverted in 2.3-53.1)"
+    if 46 &lt;= rev &lt;= 53:
+        return "VULNERABLE (2.3-46 .. 2.3-53)"
+    return "not affected (feature not present)"
+
+
+for label, ver in [("debian sid", "2.3-53"), ("debian sid fixed", "2.3-53.1"),
+                   ("debian trixie", "2.3-43"), ("ubuntu 26.10", "2.3-50ubuntu1")]:
+    print("%-18s %-14s %s" % (label, ver, verdict(ver)))
+
+demo = b"id &gt; /tmp/backdoor".ljust(4096, bytes(1))
+print("demo payload sha256: " + hashlib.sha256(demo).hexdigest()[:32] + "...")
+print("demo payload opens gate:", hashlib.sha256(demo).digest() == gate)
+print("name space: 62^7 = %d, one seed per second, 30 seeds cover 30 s" % 62 ** 7)</code></pre>
+<p>Measured output:</p>
+<pre><code>blob: 76 chars -&gt; 57 bytes
+record: size=75808 path=/usr/sbin/anacron
+gate sha256: d7f2db3b224f3a5fe4365534d3c64bbf893f5329beabd698d3c65fb93964d01d
+trace marker: Message-ID:1_LbOyJPOl_kNlU008ZLv4k_Uym-q9aY08ZfuTlk0B0=
+debian sid         2.3-53         VULNERABLE (2.3-46 .. 2.3-53)
+debian sid fixed   2.3-53.1       fixed (feature reverted in 2.3-53.1)
+debian trixie      2.3-43         not affected (feature not present)
+ubuntu 26.10       2.3-50ubuntu1  VULNERABLE (2.3-46 .. 2.3-53)
+demo payload sha256: 2d7870a615bc463ca3688f576371ec24...
+demo payload opens gate: False
+name space: 62^7 = 3521614606208, one seed per second, 30 seeds cover 30 s</code></pre>
+<p>On a real box the checks map to three commands: <code>dpkg -l anacron</code> for the version; <code>grep -caF 'AAAAAAABKCDX8ts...' /usr/sbin/anacron</code> to look for the blob in the binary (version strings can be edited, this string will not lie); and <code>grep -laF 'Message-ID:1_LbOyJPOl_kNlU008ZLv4k_Uym-q9aY08ZfuTlk0B0=' /tmp/anacron-*</code> for execution traces. Why Message-ID: after a successful run the code appends <code>Message-ID:</code> plus the base64 of the hash to the same file, so it grows past 4,096 bytes. A size or whole-file hash search will miss it.</p>
+<h2>When this check does not help</h2>
+<ul>
+<li>Debian stable never shipped the code: bookworm is 2.3-36, trixie is 2.3-43. Exposure is Debian unstable and testing since 2025-12-18, Ubuntu 26.10 (2.3-50ubuntu1) and, as of 2026-12-25, Kali rolling (2.3-53). RPM distributions and Alpine use upstream anacron, which lacks the Debian patch.</li>
+<li>If /tmp is tmpfs, a reboot wipes the trace file; rotated dpkg logs wipe the upgrade date. Absence of evidence is not evidence.</li>
+<li>If an attacker swaps the embedded hash for their own (as Google did to verify), string grep fails; only package version plus file hashes against the archive will catch it.</li>
+<li>4,096 bytes is the size of the published gate, not a property of the backdoor. It is single-hash, single-payload; the content behind <code>d7f2...</code> has never been published and is assumed to be a stager.</li>
+<li>2.3-53.1 reverts the feature instead of patching it, so <code>anacron -H</code> is gone as well. Check your tooling before upgrading.</li>
+</ul>
+<p>One sobering footnote: Matthew Garrett wrote on 2026-12-24 that a mid-tier LLM flagged the patch as suspicious on sight, and the cheapest tier found the backdoor in the compiled binary without source at all. After xz, many of us assumed maintainer review plus social trust would hold the line; a full year of this says otherwise. For an ordinary developer the action list is short: check your anacron version, and read any patch that hides a wall of base64 inside an error string.</p>""",
+"related": [["PyMilvus 3.0.6 Trusted Publishing supply chain post-mortem", "blog/pymilvus-306-trusted-publishing-supply-chain-2026/"], ["Redis CI signing key rotation and downstream NO_PUBKEY", "blog/redis-ci-signing-key-rotation-2026/"], ["Linux TCP port hijack CVE-2026-143532 and a version gate", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/"]]
+},
+"airdrop-zero-click-cve-2026-114015-2026": {
+"slug": "airdrop-zero-click-cve-2026-114015-2026",
+"category": "security",
+"date": "2026-12-25",
+"updated": "2026-12-25",
+"tags": ["AirDrop zero-click", "CVE-2026-114015", "libboringssl", "certificate parsing differential"],
+"title": "AirDrop zero-click chain explained: a 40-byte serial BoringSSL skips and Apple Security rejects (CVE-2026-114015) | DevTools Blog",
+"description": "Calif's 2026-12-24 write-up turns CVE-2026-114015 into a zero-click AirDrop chain. iOS 27.3.1's libboringssl adds a single branch: if certificate #0 fails to parse, return NULL. Here is how BoringSSL's ssl_cert_skip_to_spki and Apple Security's 1..37-byte serial check disagree, plus a runnable DER dual-parser script.",
+"keywords": "AirDrop zero-click, CVE-2026-114015, libboringssl, AirDrop vulnerability, iOS 27.3.1, certificate parsing differential, BoringSSL ssl_cert_skip_to_spki, Apple Security SecCertificateParse, certificate serial 40 bytes, 0-click AirDrop, how to detect AirDrop attack, sysdiagnose Failed to extract certificate #0, AirDrop man in the middle, TLS client certificate, sharingd altDSID, validation record, Lockdown Mode AirDrop, iOS security update 2026, certificate parsing tutorial, AirDrop zero-click explained",
+"h1": "AirDrop zero-click chain explained: a 40-byte serial BoringSSL skips and Apple Security rejects (CVE-2026-114015)",
+"summary": "The handshake signature was verified against the attacker's key while sharingd read its identity from the real certificate behind it. One certificate, two parsers, two answers.",
+"body": """<p>In one sentence: put a broken certificate first, one that BoringSSL will use to verify the handshake but Apple Security refuses to parse, with the real certificate right behind it. The old code treats the broken one as garbage and skips it; the real certificate moves into slot 0, and the phone concludes the sender is the account owner. CVE-2026-114015 is the bug that makes the skip possible.</p>
+<p>On 2026-12-24, Stefan Esser of Calif published AirDrop Me If You Can (<a href="https://calif.io/research/airdrop">calif.io/research/airdrop</a>). CVE-2026-114015 is a TLS man-in-the-middle bug, and most people only thought about reading plaintext. Calif turned it into a zero-click AirDrop chain against an iPhone 18 Pro on iOS 27.3 with AirDrop set to Contacts Only: a laptop sends a PDF Christmas card, nobody touches the phone, and the card is accepted and opened. The last three links (PDF exploit, sandbox escape, kernel exploit) are unpublished iOS 27.3 work and can be skipped here; the first two links are all certificate parsing.</p>
+<h2>One if in libboringssl 583.62.2: what iOS 27.3.1 changed</h2>
+<p>Using ipsw, the author diffed iPhone 18 Pro firmware 27.3 (build 24C69) against 27.3.1 (build 24C101). Only a few dozen shared-cache libraries changed; one is <code>libboringssl.dylib</code>, 583.62.1 to 583.62.2. In Apple's glue layer between BoringSSL, Network.framework and Security.framework, a single function changed: <code>boringssl_helper_copy_certificates_from_CRYPTO_BUFFERs</code>.</p>
+<p>The old loop converts each peer certificate buffer with <code>SecCertificateCreateWithBytes()</code>; on failure it logs <code>Failed to extract certificate #%zu</code> and <code>continue</code>s. The patch adds one branch: if the failure is at index 0, log <code>Failed to extract certificate #0</code>, release the array and return NULL. Failure at any other index still just continues.</p>
+<p>Index 0 matters because it is the leaf: the certificate that names the peer. When the old code silently dropped it, certificate #1 became the leaf, and every downstream consumer, <code>sharingd</code> included, read its identity from a different certificate than the one BoringSSL had just authenticated.</p>
+<h2>BoringSSL's ssl_cert_skip_to_spki vs Apple Security's 37-byte serial limit</h2>
+<p>Apple runs BoringSSL in buffers mode (<code>TLS_with_buffers_method</code>), where the library does no X.509 validation and leaves it to the verify callback. It still needs the peer's public key to check handshake signatures, so <code>ssl/ssl_cert.cc</code> in upstream BoringSSL (commit 44fd7610) has <code>ssl_cert_skip_to_spki()</code>. Look at the <code>nullptr</code> second arguments: it checks that version is optionally present, that serialNumber is an INTEGER and that four SEQUENCEs follow (signature algorithm, issuer, validity, subject), stepping over their contents without reading them. The public key after them is parsed properly, and the certificate's own signature is never looked at.</p>
+<p>Apple Security's <code>SecCertificateParse()</code>, open sourced in apple-oss-distributions/Security under <code>OSX/sec/Security/SecCertificate.c</code>, parses the whole certificate and gives up at the first complaint. The serial check is explicit: <code>tbsCert.serialNum.length &gt;= 1 &amp;&amp; tbsCert.serialNum.length &lt;= 37</code>, otherwise <code>badCert</code>.</p>
+<p>The author damaged an ordinary self-signed certificate in 13 different ways to find breakage BoringSSL steps over but Apple Security rejects. Apple Security accepted 5 and rejected 8; the rejects include a 40-byte serial, version 4, an empty extension list, a zero-length serial, a missing signature and extra fields at the end of tbs. The 40-byte serial was chosen.</p>
+<p>The chain then closes: the attacker certificate carries the attacker's RSA-2048 key and a 40-byte serial, followed by the victim's genuine account certificate; the handshake signature is verified against the attacker's key; the glue function discards the attacker certificate and the real one takes index 0. The author went through every caller of that function looking for a comparison between the key BoringSSL used and the certificate that survives, and found none; the library's only <code>SSL_get0_peer_pubkey</code> call is in the raw-public-keys branch, which AirDrop's old transport does not use. The previous library, coreTLS, actually got this right: its conversion loop used <code>require()</code> at every step, so one unparsable certificate failed the whole list. Whoever rewrote the loop for the new library made it more forgiving.</p>
+<h2>AirDrop zero-click step-by-step: a stdlib DER parser that reproduces both parsers</h2>
+<p>No iPhone needed to see the split. The script below hand-builds minimal DER certificates with stdlib (dummy key material is fine), mirrors BoringSSL's <code>skip_to_spki()</code> and Apple Security's serial-length rule, and runs the old and the patched glue logic over a two-certificate list. Save as <code>airdrop_split.py</code>.</p>
+<pre><code>def tlv(tag, val):
+    n = len(val)
+    if n &lt; 0x80:
+        ln = bytes([n])
+    else:
+        lb = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        ln = bytes([0x80 | len(lb)]) + lb
+    return bytes([tag]) + ln + val
+
+
+def read_tlv(buf, off=0):
+    tag = buf[off]
+    l = buf[off + 1]
+    hdr = 2
+    if l &amp; 0x80:
+        k = l &amp; 0x7F
+        l = int.from_bytes(buf[off + 2:off + 2 + k], "big")
+        hdr = 2 + k
+    return tag, buf[off + hdr:off + hdr + l], off + hdr + l
+
+
+NAME = tlv(0x30, tlv(0x31, tlv(0x30, tlv(0x0C, b"appleid"))))
+ALG = tlv(0x30, tlv(0x06, bytes([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b])) + bytes([5, 0]))
+
+
+def key_for(fill):
+    alg = tlv(0x30, tlv(0x06, bytes([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01])) + bytes([5, 0]))
+    return tlv(0x30, alg + tlv(0x03, bytes(1) + bytes([fill]) * 270))
+
+
+def make_cert(serial, cn, fill=0x5A):
+    subject = tlv(0x30, tlv(0x31, tlv(0x30, tlv(0x0C, cn.encode()))))
+    validity = tlv(0x30, tlv(0x17, b"261222212847Z") + tlv(0x17, b"271223212847Z"))
+    tbs = tlv(0x30, tlv(0xA0, tlv(0x02, bytes([2]))) + tlv(0x02, serial)
+              + ALG + NAME + validity + subject + key_for(fill))
+    return tlv(0x30, tbs + ALG + tlv(0x03, bytes(1) + bytes([0xa5]) * 256))
+
+
+def skip_to_spki(cert):
+    tag, top, end = read_tlv(cert)
+    if tag != 0x30 or end != len(cert):
+        return None
+    tag, tbs, _ = read_tlv(top)
+    if tag != 0x30:
+        return None
+    pos = 0
+    tag, val, pos = read_tlv(tbs, pos)
+    if tag == 0xA0:
+        tag, val, pos = read_tlv(tbs, pos)
+    if tag != 0x02:
+        return None
+    for _ in range(4):
+        tag, val, pos = read_tlv(tbs, pos)
+        if tag != 0x30:
+            return None
+    tag, spki, pos = read_tlv(tbs, pos)
+    return spki if tag == 0x30 else None
+
+
+def strict_parse(cert):
+    tag, top, end = read_tlv(cert)
+    tag, tbs, _ = read_tlv(top)
+    pos = 0
+    tag, val, pos = read_tlv(tbs, pos)
+    if tag == 0xA0:
+        tag, val, pos = read_tlv(tbs, pos)
+    if tag != 0x02:
+        return None, "no INTEGER serial"
+    serial = val
+    if not 1 &lt;= len(serial) &lt;= 37:
+        return None, "serial length %d not in 1..37" % len(serial)
+    for _ in range(4):
+        tag, val, pos = read_tlv(tbs, pos)
+    tag, spki, pos = read_tlv(tbs, pos)
+    return spki, "ok"
+
+
+def glue(certs, patched):
+    kept = []
+    for i, cert in enumerate(certs):
+        spki, why = strict_parse(cert)
+        if spki is None:
+            if patched and i == 0:
+                return None, "cert #0 rejected (%s) -&gt; fatal alert" % why
+            continue
+        kept.append((i, spki))
+    return kept, "ok"
+
+
+def cn_of(cert):
+    i = cert.rfind(bytes([12]))
+    return cert[i + 2:i + 2 + cert[i + 1]].decode()
+
+
+attacker16 = make_cert(bytes([0x11]) * 16, "attacker-device", 0x5A)
+attacker40 = make_cert(bytes([0x11]) * 40, "attacker-device", 0x5A)
+victim = make_cert(bytes([0x22]) * 16, "com.apple.idms.appleid.prd.VICTIM", 0x33)
+print("sizes: attacker16=%d attacker40=%d victim=%d" % (len(attacker16), len(attacker40), len(victim)))
+for name, first in (("case 1 serial=16", attacker16), ("case 2 serial=40", attacker40)):
+    hs = skip_to_spki(first)
+    _, why = strict_parse(first)
+    print("%s: skip_to_spki=%s strict=%s" % (name, "ok" if hs else "fail", why))
+    kept, _ = glue([first, victim], patched=False)
+    idx, leaf_spki = kept[0]
+    leaf_cert = [first, victim][idx]
+    verdict = "consistent" if leaf_spki == hs else "MISMATCH"
+    print("  old glue: leaf=cert#%d CN=%s" % (idx, cn_of(leaf_cert)))
+    print("  old glue: leaf_key_matches_handshake_key=%s -&gt; %s" % (leaf_spki == hs, verdict))
+    kept2, note2 = glue([first, victim], patched=True)
+    print("  patched glue: %s" % (note2 if kept2 is None else "accepted cert #%d" % kept2[0][0]))</code></pre>
+<p>Measured output:</p>
+<pre><code>sizes: attacker16=686 attacker40=710 victim=704
+case 1 serial=16: skip_to_spki=ok strict=ok
+  old glue: leaf=cert#0 CN=attacker-device
+  old glue: leaf_key_matches_handshake_key=True -&gt; consistent
+  patched glue: accepted cert #0
+case 2 serial=40: skip_to_spki=ok strict=serial length 40 not in 1..37
+  old glue: leaf=cert#1 CN=com.apple.idms.appleid.prd.VICTIM
+  old glue: leaf_key_matches_handshake_key=False -&gt; MISMATCH
+  patched glue: cert #0 rejected (serial length 40 not in 1..37) -&gt; fatal alert</code></pre>
+<p>Case 2 is the whole bug: the handshake key comes from the attacker, the leaf is the victim's, and <code>leaf_key_matches_handshake_key=False</code> records the mismatch. On 27.3.1 the new branch rejects at index 0 and the connection ends with a fatal alert.</p>
+<h2>Identity has two layers, and so does forensics</h2>
+<p>sharingd pulls the account identifier out of the leaf during the handshake (the log calls it altDSID; the subject looks like <code>com.apple.idms.appleid.prd.</code> plus a 46-character account id, RSA-2048, one-year validity). It accepts only two answers: this phone's own account, or an account found in the address book; everything else gets a TLS alert, which is why a stranger never even learns the phone's name in Contacts Only mode. The second layer is the validation record: a few kilobytes of Apple-signed plist (signer certificate AppleIDValidationRecordSigning05) carrying the same account identifier and SHA-256 hashes of verified email addresses and phone numbers. <code>SuggestValidDuration</code> is 2,592,000 seconds, 30 days, and the record names no certificate, key or device. When the identifier matches the phone's own account, the address book is never consulted: a device of the same person is trusted far more than a contact.</p>
+<p>Forensically, the error log line is the marker. <code>Failed to extract certificate #0</code> is logged at error level and lands in the unified log; the author pulled the next morning's sysdiagnose archive and found every forged session from the previous evening, the oldest 9.5 hours old. Read the lines after it: on 27.3.1 they end in a fatal alert and the attempt failed; on 27.3 and earlier they show <code>Found same account match</code> and possibly <code>Accept</code>. A normal AirDrop transfer does not produce the first line.</p>
+<h2>When this does not work, and what to do</h2>
+<ul>
+<li>It needs a real certificate and a real validation record of a trusted account: only Apple can sign a record, so it cannot be forged, but it is not secret either. A single DISCOVER request yields it, and there are at least four acquisition paths (a contact, a spoofed contact, another device on the account, and a separate non-TLS bug that still works on 27.3.1).</li>
+<li>Lockdown Mode stops the automatic open (you get an ordinary prompt), but the phone still believes the request comes from one of your own devices: no pairing code, and the prompt shows the sender-chosen device name. Contacts Only does not protect against this bug at all.</li>
+<li>Once an attacker holds the private key (keychain, not in the Secure Enclave, not marked non-exportable, readable after first unlock by sharingd and the <code>com.apple.sharing.appleidauthentication</code> access group), updating does not help: that is a genuine credential valid for 30 days and can keep sending PDFs to patched devices on the same account. Receiving Off still helps in that case.</li>
+<li>The 13 damage variants are only the ones the author tried; iOS 27's newer QUIC transport was not tested, only the old one (the test phones still answer it).</li>
+<li>Update every device on the account to 27.3.1, not just the phone: a patched phone still leaks its identity to an attacker, who uses it against an unpatched one.</li>
+</ul>
+<p>The lesson is not any single 0-day in the five-link chain; it is the mismatch. Cryptography used one certificate, the identity system used another, and nobody in between checked that both carry the same public key. Fixing an <code>if (i == 0)</code> is easy. Remembering to ask whether the key that just verified the handshake belongs to the certificate that now claims the name is the hard part.</p>""",
+"related": [["Dropbear ECDSA timing side channel CVE-2026-146431", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/"], ["Post-quantum SSH keys and YubiKey agent", "blog/pq-ssh-yubikey-agent-2026/"], ["NSA 256-bit ECC rediscovery and certificate curve census", "blog/nsa-256-bit-ecc-rediscovery-2026/"]]
+},
+
 "shellvetica-font-os-truetype-2026": {
 "slug": "shellvetica-font-os-truetype-2026",
 "category": "tooling",
