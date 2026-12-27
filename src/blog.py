@@ -50,6 +50,294 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "proxmox-spiceterm-resize-cve-2026-157312-2026",
+    "category": "security",
+    "date": "2026-12-27",
+    "updated": "2026-12-27",
+    "tags": ["Proxmox VE", "CVE-2026-157312", "整数溢出", "宿主机提权"],
+    "title": "容器控制台一个 resize 请求怎么就打穿了 Proxmox 宿主机：CVE-2026-157312 自查与修复 | DevTools 博客",
+    "description": "从 spiceterm_resize 的 32 位回绕算到宿主机 root：CVE-2026-157312 的成因、版本闸门、日志自查脚本与 VE 8 无补丁的边界。",
+    "keywords": "Proxmox CVE-2026-157312, spiceterm 3.4.3, vncterm 1.9.3, Proxmox resize 整数溢出, Proxmox 容器逃逸 如何修复, CVE-2026-157312 如何自查, Proxmox 宿主机 root 提权, VM.Console 权限审计, spiceterm_resize 日志排查, Proxmox VE 8 补丁, PSA-2026-00144-1, CVE-2026-157866, LibVNCServer 漏洞, 32 位整数溢出 calloc, proxmox security patch step-by-step, how to check spiceterm version, Proxmox VE upgrade tutorial, 容器控制台安全加固 实操, spiceterm 1a4035c, ead260d remove unneeded assertion",
+    "h1": "容器控制台一个 resize 请求怎么就打穿了 Proxmox 宿主机：CVE-2026-157312 的整数溢出账本",
+    "summary": "一行 spiceterm_resize: width=563714472 height=1024，让 32 位乘法回绕成 2304 个 TextCell，而结构体仍认为有 70464309 列。把这笔账算清楚，才知道补丁、版本闸门和日志狩猎各自能挡住什么。",
+    "body": """<p>先从一行日志看起：<code>spiceterm_resize: width=563714472 height=1024</code>。这是 Proxmox 公告里给出的、能触发内存破坏的窗口尺寸，StepSecurity 在 2026-12-24 用 AddressSanitizer 复现了它。一个终端窗口大小，凭什么能碰到宿主机的 root？答案不在 SPICE 协议，而在一次没被夹住的 32 位乘法。</p>
+
+<h2>两处尺寸限制，只有一处生效</h2>
+
+<p>容器和节点 shell 没有图形屏幕。用户在 SPICE 客户端打开容器控制台时，宿主机启动 <code>spiceterm</code> 来画终端——每个控制台对应一个<strong>以 root 运行的宿主机进程</strong>。客户端通过 <code>VD_AGENT_MONITORS_CONFIG</code> 报窗口尺寸，<code>spiceterm_resize()</code> 把 width/height 直接往下传。</p>
+
+<p>下游分成两条路。<code>spice_screen_resize()</code> 把尺寸限制到 2560 × 1440；<code>init_spiceterm()</code> 却拿着客户端原值继续算：<code>vt->width = width / 8</code>、<code>vt->height = height / 16</code>、<code>vt->total_height = vt->height * 20</code>（保留 20 屏 scrollback），然后 <code>calloc(sizeof(TextCell), vt->width * vt->total_height)</code>。三个量都是 32 位整数，乘积一旦超过 2^32 就回绕，分配出来的缓冲区比终端结构自认为的尺寸小几个数量级。之后容器里输出任意文本，边界检查按那个虚假的大尺寸放行，写就写到了堆外。</p>
+
+<p>这不是新写错的。StepSecurity 顺着 git 历史翻到 2013-10-08 的 <code>ead260d</code>（"remove unneeded assertion"）：那次提交把 <code>g_assert(width &lt;= MAX_WIDTH)</code> 换成了只在 screen 侧生效的 clamp，终端侧从此暴露。十三年后，2026-12-17 由 John Jean（Wargan）报告，Proxmox 在 2026-12-22 的 PSA-2026-00144-1 里随 <code>spiceterm 3.4.3</code>、<code>vncterm 1.9.3</code> 一起修掉五个漏洞。CVE-2026-157312 的 CVSS 3.1 9.9 / 4.0 9.4 来自 VulnCheck，Proxmox 公告本身没给分；2026-12-27 它仍在 Hacker News 首页（199 分）。</p>
+
+<h2>把 32 位回绕在自己机器上跑一遍</h2>
+
+<p>不需要编译 C 就能核对公告的算术。下面这段纯标准库脚本复刻 <code>spiceterm_resize()</code> 的取整、列/行换算与 32 位回绕，并对四条 task log 做同样的溢出判据（终端单元按 8 字节计）：</p>
+
+<pre><code># Reproduce spiceterm_resize() 32-bit cell-count arithmetic and log triage.
+
+CELL_BYTES = 8
+SCROLLBACK = 20
+MAX_W, MAX_H = 2560, 1440
+U32 = 1 &lt;&lt; 32
+
+CASES = [
+    ("normal 1024x768", 1024, 768),
+    ("advisory 563714472x1024", 563714472, 1024),
+    ("commit 524288x52432", 524288, 52432),
+    ("clamped by 1a4035c", 563714472, 1024),
+]
+
+
+def model(name, width, height, clamp=False):
+    if clamp:
+        width = max(8, min(MAX_W, width))
+        height = max(16, min(MAX_H, height))
+    width = (width // 8) * 8
+    height = (height // 16) * 16
+    cols = width // 8
+    rows = height // 16
+    total_h = rows * SCROLLBACK
+    exact = cols * total_h
+    alloc = exact % U32
+    return name, cols, total_h, exact, alloc, alloc * CELL_BYTES
+
+
+print("case | cols | total_h | exact_cells | calloc_cells | calloc_bytes")
+for name, w, h in CASES[:3]:
+    row = model(name, w, h)
+    print("%s | %d | %d | %d | %d | %d" % row)
+print("%s | %d | %d | %d | %d | %d" % model(*CASES[3], clamp=True))
+
+# Minimum width*height (pixels) that wraps to an undersized allocation at height=1024
+for w in range(1, 600000000):
+    cols = (w // 8) * 8 // 8
+    if cols * (64 * SCROLLBACK) &gt;= U32:
+        print("first wrapping width at height=1024:", (w // 8) * 8)
+        break
+
+# Log triage: wrap condition is cols * total_height &gt;= 2^32
+SAMPLE = chr(10).join([
+    "spiceterm_resize: width=1024 height=768",
+    "spiceterm_resize: width=563714472 height=1024",
+    "spiceterm_resize: width=524288 height=52432",
+    "spiceterm_resize: width=3840 height=2160",
+])
+print("--- task log triage ---")
+for line in SAMPLE.splitlines():
+    w = int(line.split("width=")[1].split()[0])
+    h = int(line.split("height=")[1])
+    cols = (w // 8) * 8 // 8
+    total_h = (h // 16) * 16 // 16 * SCROLLBACK
+    exact = cols * total_h
+    verdict = "BENIGN" if exact &lt; U32 else "WRAP_CANDIDATE"
+    print("%d x %d | exact_cells=%d | %s" % (w, h, exact, verdict))
+</code></pre>
+
+<p>预期输出：</p>
+
+<pre><code>case | cols | total_h | exact_cells | calloc_cells | calloc_bytes
+normal 1024x768 | 128 | 960 | 122880 | 122880 | 983040
+advisory 563714472x1024 | 70464309 | 1280 | 90194315520 | 2304 | 18432
+commit 524288x52432 | 65536 | 65540 | 4295229440 | 262144 | 2097152
+clamped by 1a4035c | 320 | 1280 | 409600 | 409600 | 3276800
+first wrapping width at height=1024: 26843552
+--- task log triage ---
+1024 x 768 | exact_cells=122880 | BENIGN
+563714472 x 1024 | exact_cells=90194315520 | WRAP_CANDIDATE
+524288 x 52432 | exact_cells=4295229440 | WRAP_CANDIDATE
+3840 x 2160 | exact_cells=1296000 | BENIGN</code></pre>
+
+<p>公告示例的理论需求是 90,194,315,520 个单元，回绕后只剩 2304 个，<code>calloc</code> 拿到 18,432 字节；终端却记着 70,464,309 列。提交信息里第二个示例 <code>524288 × 52432</code> 也要 4,295,229,440 个单元，实际只分到 262,144 个（2 MiB）。在 height=1024 时，宽度到 26,843,552 就第一次跨过 2^32。StepSecurity 的 ASan 记录显示，第一次坏访问是 <code>spiceterm_show_cursor</code> 在 <code>src/spiceterm.c:156</code> 越界读 2 字节，随后继续打印字符就变成越界写；<code>-O2</code> 构建没有任何警告，接受 12,000 多个字符后以 SIGSEGV 收场。</p>
+
+<h2>补丁改了什么，没改什么</h2>
+
+<p>修复提交 <code>1a4035c</code>（"resize: clamp the requested terminal size"）在进任何下游函数前先做 <code>CLAMP(width, MIN_WIDTH, MAX_WIDTH)</code> 与 <code>CLAMP(height, ...)</code>，零尺寸直接 return，最小尺寸抬到 8 × 16。屏幕和终端从此拿到同一个受限尺寸，上面那张表里的「clamped by 1a4035c」行就是补丁后的结果。</p>
+
+<p>但要清楚它的边界：补丁<strong>没有改变谁可以打开控制台</strong>。触发条件是三件东西同时成立——对某个容器有 <code>VM.Console</code>（内置角色 <code>PVEVMUser</code> 就带）、容器内能起 shell、网络能到 API 8006 与 SPICE proxy 3128。托管集群里把 <code>PVEVMUser</code> 发给租户，就等于把这条路径发给租户。</p>
+
+<h2>怎么自查、怎么修（实操清单）</h2>
+
+<p>在每个节点按顺序跑：</p>
+
+<ul>
+<li><code>dpkg-query -W spiceterm vncterm</code>：至少要到 <code>spiceterm 3.4.3</code> 与 <code>vncterm 1.9.3</code>；</li>
+<li><code>apt update &amp;&amp; apt install --only-upgrade spiceterm vncterm</code>；同周还有 QEMU guest-to-host <code>CVE-2026-137688</code> 与 SDN 命令注入 <code>CVE-2026-158251</code>，计划一次 <code>apt full-upgrade</code>；</li>
+<li><code>ps -ef | grep -E '[s]piceterm|[v]ncterm'</code>：升级前已打开的控制台仍跑旧代码，必须关掉重开；</li>
+<li><code>pveum role list &amp;&amp; pveum acl list</code>：清点哪些人持有 <code>VM.Console</code> / <code>Sys.Console</code>；</li>
+<li>翻任务日志找超大 resize：<code>grep -r 'spiceterm_resize:' /var/log/pve/tasks/ | awk -F'width=|height=' '$2 * $3 &gt; 1000000000'</code>，再对着上面的回绕判据复核。</li>
+</ul>
+
+<p>顺带一提同批的 <code>CVE-2026-157866</code>：它位于 <code>vncterm</code> 内嵌的 LibVNCServer Tight encoder，只靠 8006 就能打到宿主机 root，不需要容器内部登录，反而比 157312 更容易够到。LibVNCServer 0.9.9–0.9.15 独立包截至 2026-12-24 还没有修复 release，Debian bookworm/trixie/sid 与 Homebrew 0.9.15 都在名单上。</p>
+
+<h2>什么情况下这招不管用</h2>
+
+<p>第一，VE 8（2026 年 8 月停止支持）与 VE 7 在 <code>pve-no-subscription</code> 索引里没有找到修复包，按 StepSecurity 的说法应视为受影响并迁移 VE 9；光封 3128 也挡不住走 8006 的 157866 和 157310。第二，xterm.js 和 noVNC 控制台不受 157312 影响，但这不是缓解措施——持有 <code>VM.Console</code> 的用户可以直接调 API 申请 SPICE 控制台。第三，别只盯任务状态：公告里成功利用的日志以 <code>TASK OK</code> 结束，崩溃只出现在 <code>journalctl</code> 的 segfault 记录里；<code>dpkg -V spiceterm</code> 也查不出东西，因为破坏发生在内存里。第四，补丁上线后 task log 记的是夹取后的尺寸，上面那条 10^9 像素阈值只对旧版本有效；拿到 root 的人还能改日志，日志干净不能当成「没被打过」的证明。</p>
+
+<p>最后交代现场边界：本文的 32 位账本与日志判据是 2026-12-27 在本机 Python 上实跑核对的；这台开发机 <code>pveum: absent</code>、<code>/var/log/pve/tasks</code> 不存在，没有编译 <code>spiceterm</code>，也没有在真实 Proxmox 节点上跑 PoC。升级与权限清点那几条命令需要你在自己的节点上执行，数字以你的 <code>dpkg-query</code> 输出为准。</p>""",
+    "related": [
+        ("9 年前的 bind 快路径被挖出端口劫持：CVE-2026-143532 复现与自查", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/"),
+        ("Agent 沙箱的 WFP 围栏为什么会被自己的令牌绕开", "blog/agent-sandbox-runtime-wfp-gaps-2026/"),
+        ("Nginx HTTP/2 两个高危漏洞：静态站为什么也在射程内", "blog/nginx-http2-rce-2026/"),
+        ("Dropbear SSH 的 ECDSA 私钥能被网络测出来：CVE-2026-146431 怎么自查、怎么修", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/")
+    ]
+},
+{
+    "slug": "agent-reach-zero-api-fees-source-audit-2026",
+    "category": "tooling",
+    "date": "2026-12-27",
+    "updated": "2026-12-27",
+    "tags": ["Agent-Reach", "源码审计", "Chrome 登录态", "Exa 与 Jina Reader"],
+    "title": "Agent-Reach 说『零 API 费用』，源码里却是 Exa、Jina 和一份 Chrome Cookie 快照 | DevTools 博客",
+    "description": "拉下 637,890 字节的 Agent-Reach 1.6.3 源码，逐行核对 public-web 保底链路、Chrome 扩展 Cookie 导出与站点快照语义，给出静态审计脚本与三条使用边界。",
+    "keywords": "Agent-Reach, zero API fees, 零 API 费用 原理, Agent-Reach 源码审计, Exa MCP 免费搜索, Jina Reader r.jina.ai, Chrome 登录态 复用 安全, agent-reach session_reuse, OpenCLI browser bridge 19825, Storage.setCookies, agent-reach 如何自查, Agent 抓取工具 教程, AI agent 网页读取 实操, GitHub Trending 2026-12-27, yt-dlp 2026.8.19, public-first dispatch, completeness_verified, Cookie 跨 profile 风险, agent-reach 怎么用 安全, how to audit agent skills, step-by-step source audit",
+    "h1": "Agent-Reach 说『零 API 费用』，源码里却是 Exa、Jina 和一份 Chrome Cookie 快照",
+    "summary": "125,747 星、单日 +1,925 的 Agent-Reach 主打免 key 读完整个互联网。把 main 分支的 637,890 字节 tarball 拆开看，所谓免费由三段机理拼成：第三方公开网页中继、本地 Chrome 扩展桥、以及一次会把同域旧 cookie 清掉的站点快照导入。",
+    "body": """<p>Agent-Reach 今天排在 GitHub Trending 第三（125,747 星，单日 +1,925），README 第一行写着「one CLI, zero API fees」。<code>pyproject.toml</code> 里版本是 1.6.3，keywords 甚至直接放了 <code>free-api</code> 和 <code>no-api-key</code>。免 key 是真的，但「不依赖任何外部服务」「不碰登录态」不是一回事。2026-12-27 我把 <code>codeload.github.com/Panniantong/Agent-Reach/tar.gz/refs/heads/main</code> 的 637,890 字节 tarball 拉下来，136 个文件里 51 个 Python、9,726 行，逐条追了它真正发出去的请求。</p>
+
+<h2>「零费用」把成本转给了谁</h2>
+
+<p>先看不登录的那条路。<code>runtime/dispatch.py:235</code> 有一条 <code>public_first</code>：渠道还没添加过、且没显式指定 <code>--backend</code> 时，先用公开网页通道试一次，预算是 <code>min(20.0, clock.remaining() / 2)</code>。这条路的落点不在本地：<code>channels/web.py:32</code> 定义 <code>_EXA_MCP = "https://mcp.exa.ai/mcp"</code>，搜索调 <code>web_search_exa</code>、抓取调 <code>web_fetch_exa</code>，走的是 Exa 的免费托管 MCP，不需要 key；读网页优先拼 <code>https://r.jina.ai/</code> 加目标 URL，失败再退到 Exa。</p>
+
+<p>所以免 API key 的代价是：查询词和目标 URL 会先经过 Jina 或 Exa 的中继。README 自己也把 WebChannel 写成「Agent 自带工具不可用时的保底」，<code>public_web.py:82</code> 明确标着 <code>completeness_verified: False</code>——<code>_readable()</code> 只挡空壳和登录墙，不保证站内排序、全文或全部评论。源码里出现的 31 个字面 host 中，真正承担这条保底链路的就是这两家，另外还有可选的 Groq / OpenAI 转写 Key 与云端域名 <code>agent-reach.ai</code>。</p>
+
+<h2>登录态「只留本机」到底怎么实现</h2>
+
+<p>有意思的是需要登录的站点。README 说「从你 Chrome 复制这一个网站的登录态过去，原浏览器不变」，<code>runtime/session_reuse.py</code> 的实现比这句话更有分量：</p>
+
+<ul>
+<li><code>backends/opencli.py:120</code> 的 <code>export_site_cookies()</code> 通过 OpenCLI 的 Chrome 扩展（ID <code>ildkmabpimmkaediidaifkhjpohdnifk</code>）和本地守护进程 <code>http://127.0.0.1:19825</code>，执行 <code>Page.getCookies({domain})</code> 导出指定域的 cookie；</li>
+<li><code>session_reuse.py:18</code> 的 <code>_cookies()</code> 按域名匹配与过期时间过滤，只保留 name/value/domain/path/secure/httpOnly/sameSite/expires；</li>
+<li><code>session_reuse.py:124-125</code> 把导入当作<strong>站点快照</strong>而不是叠加：目标浏览器里同域但不在来源快照中的旧 cookie，会被写成空值加 <code>expires=1</code> 清掉，然后连同来源 cookie 一起交给 CDP <code>Storage.setCookies</code>；写失败会回滚；</li>
+<li>若多个本地浏览器同时持有该站 cookie，直接抛 <code>NEED_SETUP</code> 让用户选账号，不静默挑一个；记录里 <code>verified: False</code>，访问是否真的可用要另外验证。</li>
+</ul>
+
+<p>独立浏览器这边默认 CDP 端口 9222，<code>runtime/browser.py:380</code> 锁了 <code>--remote-debugging-address=127.0.0.1</code> 与独立 <code>--user-data-dir</code>。换句话说，「只读」说的是不发帖、不评论，不是凭据不移动；真正的信任边界是那个 Chrome 扩展、19825 端口的本地守护进程，以及一份被整体替换的站内 cookie 快照。项目建议用小号登录，这条建议值得照做。</p>
+
+<h2>本地把这套链路静态点一遍</h2>
+
+<p>把 tarball 解成 <code>Agent-Reach-main/</code> 后，用纯标准库脚本核对调用点和快照语义（不安装任何依赖、不启动浏览器）：</p>
+
+<pre><code># Static audit of an unpacked Agent-Reach tree; no third-party packages.
+
+import os
+import re
+import sys
+
+root = sys.argv[1] if len(sys.argv) &gt; 1 else "Agent-Reach-main"
+pkg = os.path.join(root, "agent_reach")
+sources = []
+for dirpath, _, names in os.walk(pkg):
+    for name in names:
+        if name.endswith(".py"):
+            sources.append(os.path.join(dirpath, name))
+sources.sort()
+texts = [(p, open(p, encoding="utf-8", errors="replace").read()) for p in sources]
+print("python files: %d, lines: %d" % (len(sources), sum(len(t.splitlines()) for _, t in texts)))
+
+hosts = set()
+for _, text in texts:
+    for url in re.findall(r"https?://[A-Za-z0-9._:-]+", text):
+        hosts.add(url.split("/")[2])
+print("distinct literal hosts: %d" % len(hosts))
+for h in sorted(hosts):
+    if any(k in h for k in ("exa", "jina", "127.0.0.1", "agent-reach", "groq", "openai")):
+        print("  key host:", h)
+
+markers = {
+    "Exa MCP endpoint": "_EXA_MCP =",
+    "Jina Reader prefix": "r.jina.ai/",
+    "Chrome bridge port": "127.0.0.1:19825",
+    "cookie export": "export_site_cookies",
+    "Storage.setCookies": "Storage.setCookies",
+    "public-first dispatch": "public_first =",
+    "unverified completeness": "completeness_verified",
+}
+print("--- call sites ---")
+for label, needle in markers.items():
+    hits = [(p, t.splitlines().index(next(ln for ln in t.splitlines() if needle in ln)) + 1)
+            for p, t in texts if needle in t]
+    print("%s: %d" % (label, len(hits)))
+    for p, ln in hits[:2]:
+        rel = p.replace(root + os.sep, "").replace(os.sep, "/")
+        print("  %s:%d" % (rel, ln))
+
+# Model session_reuse.prepare(): site-scoped snapshot replaces destination-only cookies
+source_cookies = [
+    ("sessionid", "xiaohongshu.com"),
+    ("a1", "xiaohongshu.com"),
+    ("__cf_bm", "xiaohongshu.com"),
+    ("sid", "other.example"),
+]
+destination = [
+    ("old_token", "xiaohongshu.com"),
+    ("ui_lang", "xiaohongshu.com"),
+    ("sid", "other.example"),
+]
+allowed = [c for c in source_cookies if c[1] == "xiaohongshu.com"]
+keys = {(n, d) for n, d in allowed}
+expired = [n for n, d in destination
+           if d == "xiaohongshu.com" and (n, d) not in keys]
+print("--- session snapshot semantics ---")
+print("copied:", ", ".join(n for n, _ in allowed))
+print("expired in destination:", ", ".join(expired))
+print("other domain untouched:", ", ".join(n for n, d in destination if d != "xiaohongshu.com"))
+</code></pre>
+
+<p>预期输出：</p>
+
+<pre><code>python files: 51, lines: 9726
+distinct literal hosts: 31
+  key host: 127.0.0.1:
+  key host: 127.0.0.1:19825
+  key host: agent-reach.ai
+  key host: api.groq.com
+  key host: api.openai.com
+  key host: console.groq.com
+  key host: example.com
+  key host: mcp.exa.ai
+  key host: r.jina.ai
+--- call sites ---
+Exa MCP endpoint: 1
+  agent_reach/channels/web.py:32
+Jina Reader prefix: 1
+  agent_reach/channels/web.py:235
+Chrome bridge port: 1
+  agent_reach/runtime/bridge.py:18
+cookie export: 2
+  agent_reach/backends/opencli.py:120
+  agent_reach/runtime/session_reuse.py:55
+Storage.setCookies: 2
+  agent_reach/runtime/browser.py:714
+  agent_reach/runtime/session_reuse.py:125
+public-first dispatch: 1
+  agent_reach/runtime/dispatch.py:235
+unverified completeness: 1
+  agent_reach/runtime/public_web.py:82
+--- session snapshot semantics ---
+copied: sessionid, a1, __cf_bm
+expired in destination: old_token, ui_lang
+other domain untouched: sid</code></pre>
+
+<p>最后三行就是 <code>session_reuse.prepare()</code> 的实际效果：站点快照里带过来的三个 cookie 被复制，目标浏览器里同域的 <code>old_token</code> 与 <code>ui_lang</code> 被过期，其他域名的 <code>sid</code> 不动。这不是泄漏到第三方，但它确实把登录凭据从一个 Chrome profile 搬进了另一个由扩展桥接的浏览器。</p>
+
+<h2>用之前该划的三条线</h2>
+
+<p>一，<strong>URL 去向</strong>：如果目标站点或查询词不适合出境，别启用 web 保底，直接用 Agent 自带的检索工具；把 <code>backend: public-web</code> 的结果当线索，不当站内事实。二，<strong>账号隔离</strong>：需要小红书、X、Reddit 这类登录渠道时先建小号，别让主账号 cookie 被整体快照进新 profile。三，<strong>速率与失败语义</strong>：<code>dispatch.py</code> 给浏览器检索设了 10 秒间隔、平台限流后 3600 秒冷却，<code>NEED_SETUP</code> / <code>UPSTREAM_BROKEN</code> / <code>TIMEOUT</code> 分别暂停后端 60 / 120 / 60 秒；看到 <code>completeness_verified: False</code> 时，需要完整评论或站内排序就指定 <code>--backend</code> 走站点工具。</p>
+
+<h2>什么情况下这份审计不管用</h2>
+
+<p>这是对 2026-12-27 main 分支的一次静态快照，没有登录任何平台，也没测过各渠道的真实抓取成功率或平台反爬行为；Exa 免费 MCP 与 Jina Reader 的额度、条款随时会变，本文数字不能当服务保证。Chrome 扩展加 19825 本地守护进程意味着非 Chrome 环境、禁用扩展或禁用 CDP 的机器上这套链路跑不起来，我没有核查扩展商店页面上的权限清单。<code>agent-reach.ai</code> 云端版宣称 60+ 数据源且按量计费，是另一套实现，不在这份 tarball 里。本机也没有安装 <code>uv</code>、扩展或守护进程，上面全部结论只来自解包后的源码文本。</p>
+
+<p>把「零 API 费用」拆开之后，它其实是一笔很清楚的交易：省掉的是 key 和账单，付出的是公开查询走第三方中继、登录站点走本地扩展桥。知道钱省在哪、数据走到哪，再决定要不要装，比看星数靠谱。</p>""",
+    "related": [
+        ("把操作系统塞进一个字体文件：Shellvetica 的 4.3 MB TrueType 状态机拆解", "blog/shellvetica-font-os-truetype-2026/"),
+        ("同一模型同样任务，Token 差 3 倍：Harness Tax 与 Agent 隐形成本的度量口径", "blog/harness-tax-agent-efficiency-2026/"),
+        ("让 agent 把测试跑通，它就把支付账号改了：委托才是攻击面", "blog/delegation-attack-surface-2026/"),
+        ("head:3 读了 8 MiB 却跑了 35 秒：MCP 文件系统服务器的二次陷阱与版本升级坑", "blog/mcp-v290-quadratic-read-2026/")
+    ]
+},
+{
 "slug": "silent-data-mutation-agent-pipeline-2026",
 "category": "security",
 "date": "2026-12-26",

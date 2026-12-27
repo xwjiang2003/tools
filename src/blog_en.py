@@ -6,6 +6,294 @@
 """
 
 ARTICLES_EN = {
+"proxmox-spiceterm-resize-cve-2026-157312-2026": {
+    "slug": "proxmox-spiceterm-resize-cve-2026-157312-2026",
+    "category": "security",
+    "date": "2026-12-27",
+    "updated": "2026-12-27",
+    "tags": ["Proxmox VE", "CVE-2026-157312", "Integer Overflow", "Host Escalation"],
+    "title": "One Console Resize Request Reaches Proxmox Host Root: CVE-2026-157312 Arithmetic and Fix | DevTools Blog",
+    "description": "From spiceterm_resize 32-bit wraparound to host root: root cause, version gate, log triage script, and where Proxmox VE 8 leaves you exposed.",
+    "keywords": "Proxmox CVE-2026-157312, spiceterm 3.4.3, vncterm 1.9.3, Proxmox resize integer overflow, Proxmox container escape how to fix, CVE-2026-157312 how to check, Proxmox host root escalation, VM.Console permission audit, spiceterm_resize log triage, Proxmox VE 8 patch status, PSA-2026-00144-1, CVE-2026-157866, LibVNCServer vulnerability, 32-bit integer overflow calloc, proxmox security patch step-by-step, how to check spiceterm version, Proxmox VE upgrade tutorial, container console hardening tutorial, spiceterm 1a4035c, ead260d remove unneeded assertion",
+    "h1": "One Console Resize Request Reaches Proxmox Host Root: The Integer Overflow Ledger of CVE-2026-157312",
+    "summary": "A single log line, spiceterm_resize: width=563714472 height=1024, wraps a 32-bit product down to 2304 TextCells while the terminal still believes it has 70464309 columns. Do the arithmetic and the patch, version gate, and log hunt stop making sense only in one direction.",
+    "body": """<p>Start with one line from a task log: <code>spiceterm_resize: width=563714472 height=1024</code>. It is the advisory sample that produces memory corruption, reproduced under AddressSanitizer by StepSecurity on 2026-12-24. How can a terminal window size reach host root? The answer is not in the SPICE protocol; it is in one 32-bit multiplication nobody clamped.</p>
+
+<h2>Two size limits, only one enforced</h2>
+
+<p>Containers and node shells have no graphics display. When a SPICE client opens a container console, the host launches <code>spiceterm</code> to draw the terminal, one <strong>root-owned host process per console</strong>. The client announces its window size via <code>VD_AGENT_MONITORS_CONFIG</code>, and <code>spiceterm_resize()</code> passes width and height straight down.</p>
+
+<p>Downstream splits into two paths. <code>spice_screen_resize()</code> caps dimensions at 2560 × 1440; <code>init_spiceterm()</code> keeps the raw client values and computes <code>vt->width = width / 8</code>, <code>vt->height = height / 16</code>, <code>vt->total_height = vt->height * 20</code> (20 screens of scrollback), then <code>calloc(sizeof(TextCell), vt->width * vt->total_height)</code>. All three are 32-bit integers. Once the product crosses 2^32 it wraps, so the allocated buffer is orders of magnitude smaller than the geometry stored in the terminal struct. Any text printed inside the container then passes bounds checks computed against the bogus large geometry and writes past the heap block.</p>
+
+<p>This was not a fresh mistake. StepSecurity traced it to commit <code>ead260d</code> on 2013-10-08, titled "remove unneeded assertion", which replaced <code>g_assert(width &lt;= MAX_WIDTH)</code> with a clamp that only protected the screen path. Thirteen years later John Jean of Wargan reported it on 2026-12-17, and Proxmox fixed five issues in PSA-2026-00144-1 on 2026-12-22 alongside <code>spiceterm 3.4.3</code> and <code>vncterm 1.9.3</code>. The CVSS 3.1 9.9 / 4.0 9.4 scores come from VulnCheck; Proxmox did not publish scores. On 2026-12-27 the story was still on the Hacker News front page with 199 points.</p>
+
+<h2>Run the 32-bit wraparound yourself</h2>
+
+<p>You do not need a C compiler to check the advisory arithmetic. This stdlib-only script reproduces the rounding, column/row conversion, and 32-bit wraparound of <code>spiceterm_resize()</code>, and applies the same overflow test to four task-log lines (TextCell is 8 bytes):</p>
+
+<pre><code># Reproduce spiceterm_resize() 32-bit cell-count arithmetic and log triage.
+
+CELL_BYTES = 8
+SCROLLBACK = 20
+MAX_W, MAX_H = 2560, 1440
+U32 = 1 &lt;&lt; 32
+
+CASES = [
+    ("normal 1024x768", 1024, 768),
+    ("advisory 563714472x1024", 563714472, 1024),
+    ("commit 524288x52432", 524288, 52432),
+    ("clamped by 1a4035c", 563714472, 1024),
+]
+
+
+def model(name, width, height, clamp=False):
+    if clamp:
+        width = max(8, min(MAX_W, width))
+        height = max(16, min(MAX_H, height))
+    width = (width // 8) * 8
+    height = (height // 16) * 16
+    cols = width // 8
+    rows = height // 16
+    total_h = rows * SCROLLBACK
+    exact = cols * total_h
+    alloc = exact % U32
+    return name, cols, total_h, exact, alloc, alloc * CELL_BYTES
+
+
+print("case | cols | total_h | exact_cells | calloc_cells | calloc_bytes")
+for name, w, h in CASES[:3]:
+    row = model(name, w, h)
+    print("%s | %d | %d | %d | %d | %d" % row)
+print("%s | %d | %d | %d | %d | %d" % model(*CASES[3], clamp=True))
+
+# Minimum width*height (pixels) that wraps to an undersized allocation at height=1024
+for w in range(1, 600000000):
+    cols = (w // 8) * 8 // 8
+    if cols * (64 * SCROLLBACK) &gt;= U32:
+        print("first wrapping width at height=1024:", (w // 8) * 8)
+        break
+
+# Log triage: wrap condition is cols * total_height &gt;= 2^32
+SAMPLE = chr(10).join([
+    "spiceterm_resize: width=1024 height=768",
+    "spiceterm_resize: width=563714472 height=1024",
+    "spiceterm_resize: width=524288 height=52432",
+    "spiceterm_resize: width=3840 height=2160",
+])
+print("--- task log triage ---")
+for line in SAMPLE.splitlines():
+    w = int(line.split("width=")[1].split()[0])
+    h = int(line.split("height=")[1])
+    cols = (w // 8) * 8 // 8
+    total_h = (h // 16) * 16 // 16 * SCROLLBACK
+    exact = cols * total_h
+    verdict = "BENIGN" if exact &lt; U32 else "WRAP_CANDIDATE"
+    print("%d x %d | exact_cells=%d | %s" % (w, h, exact, verdict))
+</code></pre>
+
+<p>Expected output:</p>
+
+<pre><code>case | cols | total_h | exact_cells | calloc_cells | calloc_bytes
+normal 1024x768 | 128 | 960 | 122880 | 122880 | 983040
+advisory 563714472x1024 | 70464309 | 1280 | 90194315520 | 2304 | 18432
+commit 524288x52432 | 65536 | 65540 | 4295229440 | 262144 | 2097152
+clamped by 1a4035c | 320 | 1280 | 409600 | 409600 | 3276800
+first wrapping width at height=1024: 26843552
+--- task log triage ---
+1024 x 768 | exact_cells=122880 | BENIGN
+563714472 x 1024 | exact_cells=90194315520 | WRAP_CANDIDATE
+524288 x 52432 | exact_cells=4295229440 | WRAP_CANDIDATE
+3840 x 2160 | exact_cells=1296000 | BENIGN</code></pre>
+
+<p>The advisory sample theoretically needs 90,194,315,520 cells and wraps to 2304, so <code>calloc</code> hands back 18,432 bytes while the terminal records 70,464,309 columns. The second sample in the commit message, <code>524288 × 52432</code>, needs 4,295,229,440 cells and gets 262,144 (2 MiB). At height=1024, width 26,843,552 is the first value that crosses 2^32. StepSecurity's ASan trace shows the first bad access is a 2-byte out-of-bounds read in <code>spiceterm_show_cursor</code> at <code>src/spiceterm.c:156</code>; continued printing turns it into an out-of-bounds write. Their <code>-O2</code> build emits no warning and dies with SIGSEGV after accepting more than 12,000 characters.</p>
+
+<h2>What the patch changed, and what it did not</h2>
+
+<p>Fix commit <code>1a4035c</code> ("resize: clamp the requested terminal size") applies <code>CLAMP(width, MIN_WIDTH, MAX_WIDTH)</code> and <code>CLAMP(height, ...)</code> before anything downstream uses the values, returns early on zero size, and raises the minimum to 8 × 16. Screen and terminal now share one bounded geometry, as the "clamped by 1a4035c" row shows.</p>
+
+<p>Know the boundary: the patch <strong>does not change who can open a console</strong>. Exploitation needs three things at once: <code>VM.Console</code> on a container (the built-in <code>PVEVMUser</code> role includes it), a shell inside that container, and network reachability to API port 8006 plus SPICE proxy port 3128. On a hosting cluster, handing tenants <code>PVEVMUser</code> hands them this path.</p>
+
+<h2>Check and fix, step by step</h2>
+
+<p>On each node, in order:</p>
+
+<ul>
+<li><code>dpkg-query -W spiceterm vncterm</code>: you need at least <code>spiceterm 3.4.3</code> and <code>vncterm 1.9.3</code>;</li>
+<li><code>apt update &amp;&amp; apt install --only-upgrade spiceterm vncterm</code>; the same week also fixed QEMU guest-to-host escape <code>CVE-2026-137688</code> and SDN command injection <code>CVE-2026-158251</code>, so plan an <code>apt full-upgrade</code>;</li>
+<li><code>ps -ef | grep -E '[s]piceterm|[v]ncterm'</code>: consoles opened before the upgrade keep running old code; close and reopen them;</li>
+<li><code>pveum role list &amp;&amp; pveum acl list</code>: inventory who holds <code>VM.Console</code> or <code>Sys.Console</code>;</li>
+<li>hunt oversized resize entries: <code>grep -r 'spiceterm_resize:' /var/log/pve/tasks/ | awk -F'width=|height=' '$2 * $3 &gt; 1000000000'</code>, then apply the wraparound test above.</li>
+</ul>
+
+<p>Also note sibling <code>CVE-2026-157866</code>: a Tight encoder heap overflow in the LibVNCServer copy embedded in <code>vncterm</code>. It reaches host root through port 8006 alone, with no login inside the container, which makes it easier to reach than 157312. Standalone LibVNCServer 0.9.9 through 0.9.15 had no fixed release as of 2026-12-24, with Debian bookworm, trixie, sid and Homebrew 0.9.15 listed as affected.</p>
+
+<h2>Where this playbook stops working</h2>
+
+<p>First, Proxmox VE 8 (end of support since August 2026) and VE 7 had no fixed packages in the <code>pve-no-subscription</code> index when StepSecurity checked; treat VE 8 as affected and migrate to VE 9. Blocking port 3128 alone does not stop 157866 or 157310, which arrive over 8006. Second, xterm.js and noVNC consoles are not affected by 157312, but that is not a mitigation: a user with <code>VM.Console</code> can request a SPICE console directly through the API. Third, do not trust task status: the successful exploit run in the advisory ends with <code>TASK OK</code>, while the crash shows up only in <code>journalctl</code> segfault lines, and <code>dpkg -V spiceterm</code> reports no file changes because corruption happens in memory. Fourth, after patching, task logs record the clamped size, so the 10^9-pixel threshold only applies to unpatched versions; an attacker who obtained host root can also edit logs, so a clean log is not proof of no compromise.</p>
+
+<p>Scope of evidence: the 32-bit ledger and log test above were run locally on Python on 2026-12-27. This development machine has <code>pveum: absent</code> and no <code>/var/log/pve/tasks</code>; I did not compile <code>spiceterm</code> or run a PoC on a live Proxmox host. Run the version and permission commands on your own nodes and trust your <code>dpkg-query</code> output.</p>""",
+    "related": [
+        ("Nine Years Later, a bind Shortcut Hands Your TCP Port to Any Local User: CVE-2026-143532", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/"),
+        ("Why an Agent Sandbox's WFP Fence Misses Its Own Tokens: Auditing srt 0.0.84 Against Firecracker and gVisor", "blog/agent-sandbox-runtime-wfp-gaps-2026/"),
+        ("Two unauthenticated RCEs in nginx HTTP/2 (CVE-2026-123633 and CVE-2026-123007)", "blog/nginx-http2-rce-2026/"),
+        ("Dropbear SSH ECDSA Private Keys Recoverable Over the Network: CVE-2026-146431 Check and Fix", "blog/dropbear-ecdsa-timing-cve-2026-146431-2026/")
+    ]
+},
+"agent-reach-zero-api-fees-source-audit-2026": {
+    "slug": "agent-reach-zero-api-fees-source-audit-2026",
+    "category": "tooling",
+    "date": "2026-12-27",
+    "updated": "2026-12-27",
+    "tags": ["Agent-Reach", "Source Audit", "Chrome Session", "Exa and Jina Reader"],
+    "title": "Agent-Reach Promises Zero API Fees; the Source Has Exa, Jina, and a Chrome Cookie Snapshot | DevTools Blog",
+    "description": "A line-by-line audit of Agent-Reach 1.6.3: the public-web relay chain, the Chrome extension cookie bridge, snapshot replacement semantics, and a runnable static audit script.",
+    "keywords": "Agent-Reach, zero API fees, zero API key agent CLI, Agent-Reach source audit, Exa MCP free search, Jina Reader r.jina.ai, Chrome session reuse security, agent-reach session_reuse, OpenCLI browser bridge 19825, Storage.setCookies, agent-reach how to check, AI agent web reader tutorial, agent scraping tool step-by-step, GitHub Trending 2026-12-27, yt-dlp 2026.8.19, public-first dispatch, completeness_verified, cookie cross-profile risk, how to use agent-reach safely, how to audit agent skills, step-by-step source audit",
+    "h1": "Agent-Reach Promises Zero API Fees; the Source Has Exa, Jina, and a Chrome Cookie Snapshot",
+    "summary": "At 125,747 stars and +1,925 today, Agent-Reach sells an API-key-free way to read the internet. Unpacking the 637,890-byte main tarball shows three mechanisms doing that work: third-party public-web relays, a local Chrome extension bridge, and a site-scoped cookie import that expires destination-only cookies.",
+    "body": """<p>Agent-Reach is third on GitHub Trending today with 125,747 stars and +1,925 in a day, and its README opens with "one CLI, zero API fees". Its <code>pyproject.toml</code> is at version 1.6.3 and lists <code>free-api</code> and <code>no-api-key</code> among its keywords. No API key is accurate. "No external services" and "no touch of your login state" are different claims. On 2026-12-27 I pulled the 637,890-byte tarball from <code>codeload.github.com/Panniantong/Agent-Reach/tar.gz/refs/heads/main</code>: 136 files, 51 Python modules, 9,726 lines, and traced the requests it actually makes.</p>
+
+<h2>Who pays for "free"</h2>
+
+<p>Start with the unauthenticated path. <code>runtime/dispatch.py:235</code> defines <code>public_first</code>: when a channel has not been added and no explicit <code>--backend</code> was given, a public-web attempt runs first with a budget of <code>min(20.0, clock.remaining() / 2)</code>. Its endpoints are not local: <code>channels/web.py:32</code> sets <code>_EXA_MCP = "https://mcp.exa.ai/mcp"</code>, calling <code>web_search_exa</code> for search and <code>web_fetch_exa</code> for fetch on Exa's keyless hosted MCP. Page reads try <code>https://r.jina.ai/</code> plus the target URL first and fall back to Exa.</p>
+
+<p>The trade for skipping API keys is that query strings and target URLs pass through Jina or Exa relays. The README itself calls WebChannel a fallback for agents without working built-in web search, and <code>public_web.py:82</code> marks results <code>completeness_verified: False</code>. <code>_readable()</code> only rejects empty shells and login walls; it does not guarantee in-site ranking, full text, or all comments. Of the 31 literal hosts in the source, these two carry the fallback path, alongside optional Groq / OpenAI transcription keys and the cloud domain <code>agent-reach.ai</code>.</p>
+
+<h2>What "session stays local" really does</h2>
+
+<p>Login-required channels are more interesting. The README says it copies one site's login state from your Chrome while leaving the original browser unchanged. <code>runtime/session_reuse.py</code> does more than that:</p>
+
+<ul>
+<li><code>backends/opencli.py:120</code>, <code>export_site_cookies()</code>, uses the OpenCLI Chrome extension (ID <code>ildkmabpimmkaediidaifkhjpohdnifk</code>) and a local daemon at <code>http://127.0.0.1:19825</code> to run <code>Page.getCookies({domain})</code> for that domain;</li>
+<li><code>session_reuse.py:18</code>, <code>_cookies()</code>, filters by domain match and expiry, keeping name/value/domain/path/secure/httpOnly/sameSite/expires;</li>
+<li><code>session_reuse.py:124-125</code> treats the import as a <strong>site snapshot</strong>, not an overlay: destination cookies for the same domain that are absent from the source snapshot get blanked with <code>expires=1</code>, then source cookies are written through CDP <code>Storage.setCookies</code>, with rollback on failure;</li>
+<li>if several local browsers hold cookies for that site, it raises <code>NEED_SETUP</code> and makes the user pick an account instead of silently choosing; the stored record says <code>verified: False</code>, so access must be checked separately.</li>
+</ul>
+
+<p>The dedicated browser defaults to CDP port 9222, with <code>runtime/browser.py:380</code> pinning <code>--remote-debugging-address=127.0.0.1</code> and a separate <code>--user-data-dir</code>. "Read-only" means no posting or commenting, not that credentials stay put. The real trust boundary is the Chrome extension, the daemon on port 19825, and a wholesale replacement of that site's cookie jar. The project's advice to use a throwaway account is worth taking.</p>
+
+<h2>Point at the call sites locally</h2>
+
+<p>After unpacking the tarball into <code>Agent-Reach-main/</code>, this stdlib-only script checks the call sites and models the snapshot semantics without installing anything or starting a browser:</p>
+
+<pre><code># Static audit of an unpacked Agent-Reach tree; no third-party packages.
+
+import os
+import re
+import sys
+
+root = sys.argv[1] if len(sys.argv) &gt; 1 else "Agent-Reach-main"
+pkg = os.path.join(root, "agent_reach")
+sources = []
+for dirpath, _, names in os.walk(pkg):
+    for name in names:
+        if name.endswith(".py"):
+            sources.append(os.path.join(dirpath, name))
+sources.sort()
+texts = [(p, open(p, encoding="utf-8", errors="replace").read()) for p in sources]
+print("python files: %d, lines: %d" % (len(sources), sum(len(t.splitlines()) for _, t in texts)))
+
+hosts = set()
+for _, text in texts:
+    for url in re.findall(r"https?://[A-Za-z0-9._:-]+", text):
+        hosts.add(url.split("/")[2])
+print("distinct literal hosts: %d" % len(hosts))
+for h in sorted(hosts):
+    if any(k in h for k in ("exa", "jina", "127.0.0.1", "agent-reach", "groq", "openai")):
+        print("  key host:", h)
+
+markers = {
+    "Exa MCP endpoint": "_EXA_MCP =",
+    "Jina Reader prefix": "r.jina.ai/",
+    "Chrome bridge port": "127.0.0.1:19825",
+    "cookie export": "export_site_cookies",
+    "Storage.setCookies": "Storage.setCookies",
+    "public-first dispatch": "public_first =",
+    "unverified completeness": "completeness_verified",
+}
+print("--- call sites ---")
+for label, needle in markers.items():
+    hits = [(p, t.splitlines().index(next(ln for ln in t.splitlines() if needle in ln)) + 1)
+            for p, t in texts if needle in t]
+    print("%s: %d" % (label, len(hits)))
+    for p, ln in hits[:2]:
+        rel = p.replace(root + os.sep, "").replace(os.sep, "/")
+        print("  %s:%d" % (rel, ln))
+
+# Model session_reuse.prepare(): site-scoped snapshot replaces destination-only cookies
+source_cookies = [
+    ("sessionid", "xiaohongshu.com"),
+    ("a1", "xiaohongshu.com"),
+    ("__cf_bm", "xiaohongshu.com"),
+    ("sid", "other.example"),
+]
+destination = [
+    ("old_token", "xiaohongshu.com"),
+    ("ui_lang", "xiaohongshu.com"),
+    ("sid", "other.example"),
+]
+allowed = [c for c in source_cookies if c[1] == "xiaohongshu.com"]
+keys = {(n, d) for n, d in allowed}
+expired = [n for n, d in destination
+           if d == "xiaohongshu.com" and (n, d) not in keys]
+print("--- session snapshot semantics ---")
+print("copied:", ", ".join(n for n, _ in allowed))
+print("expired in destination:", ", ".join(expired))
+print("other domain untouched:", ", ".join(n for n, d in destination if d != "xiaohongshu.com"))
+</code></pre>
+
+<p>Expected output:</p>
+
+<pre><code>python files: 51, lines: 9726
+distinct literal hosts: 31
+  key host: 127.0.0.1:
+  key host: 127.0.0.1:19825
+  key host: agent-reach.ai
+  key host: api.groq.com
+  key host: api.openai.com
+  key host: console.groq.com
+  key host: example.com
+  key host: mcp.exa.ai
+  key host: r.jina.ai
+--- call sites ---
+Exa MCP endpoint: 1
+  agent_reach/channels/web.py:32
+Jina Reader prefix: 1
+  agent_reach/channels/web.py:235
+Chrome bridge port: 1
+  agent_reach/runtime/bridge.py:18
+cookie export: 2
+  agent_reach/backends/opencli.py:120
+  agent_reach/runtime/session_reuse.py:55
+Storage.setCookies: 2
+  agent_reach/runtime/browser.py:714
+  agent_reach/runtime/session_reuse.py:125
+public-first dispatch: 1
+  agent_reach/runtime/dispatch.py:235
+unverified completeness: 1
+  agent_reach/runtime/public_web.py:82
+--- session snapshot semantics ---
+copied: sessionid, a1, __cf_bm
+expired in destination: old_token, ui_lang
+other domain untouched: sid</code></pre>
+
+<p>The last three lines are exactly what <code>session_reuse.prepare()</code> does: three cookies from the source snapshot are copied, <code>old_token</code> and <code>ui_lang</code> in the destination browser are expired for that domain, and <code>sid</code> on another domain is untouched. Nothing leaves the machine, but login credentials do move between browser profiles.</p>
+
+<h2>Three lines to draw before installing</h2>
+
+<p>First, <strong>URL destination</strong>: if queries or target pages must not pass through third-party relays, leave the web fallback off and use your agent's built-in search. Treat <code>backend: public-web</code> results as leads, not site facts. Second, <strong>account isolation</strong>: create a separate account for Xiaohongshu-style login channels instead of snapshotting your primary profile. Third, <strong>rate and failure semantics</strong>: <code>dispatch.py</code> paces browser searches 10 seconds apart, cools down 3600 seconds after a platform rate limit, and pauses backends for 60 / 120 / 60 seconds on <code>NEED_SETUP</code> / <code>UPSTREAM_BROKEN</code> / <code>TIMEOUT</code>. When <code>completeness_verified: False</code> appears and you need full comments or in-site ranking, use <code>--backend</code> to force a site tool.</p>
+
+<h2>Where this audit stops being valid</h2>
+
+<p>This is a static snapshot of main on 2026-12-27. No platform was logged into, and neither per-channel scraping success rates nor anti-bot behavior were tested. Exa's free MCP and Jina Reader can change quotas or terms at any time, so none of these counts are a service guarantee. The Chrome extension plus local port 19825 daemon means the chain will not run without Chrome, the extension, and CDP; I did not inspect the extension's Web Store permission list. The <code>agent-reach.ai</code> cloud service advertises 60+ sources and usage-based billing, which is a separate implementation outside this tarball. Neither <code>uv</code>, the extension, nor the daemon was installed locally, so every conclusion above comes from unpacked source text.</p>
+
+<p>Once "zero API fees" is decomposed, the trade is simple: you save keys and invoices, and pay with public queries going through third-party relays and logged-in sites going through a local extension bridge. Knowing where the money and the data go beats counting stars.</p>""",
+    "related": [
+        ("An Operating System Inside One Font File: Taking Apart Shellvetica's 4.3 MB TrueType State Machine", "blog/shellvetica-font-os-truetype-2026/"),
+        ("Same Model, Same Tasks, 3x the Tokens: Measuring the Harness Tax", "blog/harness-tax-agent-efficiency-2026/"),
+        ("Let the agent make the tests pass and it changes the payout account: delegation is the attack surface", "blog/delegation-attack-surface-2026/"),
+        ("head:3 read 8 MiB and took 35 seconds: the quadratic trap in the MCP filesystem server and the upgrade gotcha", "blog/mcp-v290-quadratic-read-2026/")
+    ]
+},
 "silent-data-mutation-agent-pipeline-2026": {
 "slug": "silent-data-mutation-agent-pipeline-2026",
 "category": "security",
