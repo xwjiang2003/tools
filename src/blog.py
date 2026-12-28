@@ -50,6 +50,215 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "claude-desktop-umber-finch-audit-2026",
+    "category": "security",
+    "date": "2026-12-28",
+    "updated": "2026-12-28",
+    "tags": ["Claude Desktop", "Umber Finch", "设备指纹", "客户端隐私"],
+    "title": "Claude Desktop 里查出 Umber Finch：为什么 153 次系统查询不等于 153 项数据外传 | DevTools 博客",
+    "description": "拆开 Umber Finch 的四层证据：153 次离线查询、26 项线上检查、20 个直报字段与 8291 字节密文，附本地设备信号自查脚本与证据闸门。",
+    "keywords": "Claude Desktop Umber Finch, Umber Finch 设备检查, Claude Desktop 扫描电脑 如何自查, Claude Desktop 设备指纹 怎么关, Claude Desktop 隐私政策 键鼠, LiteLoaderCC Anti-Check, device_check_token, 153 次系统查询, 136 字段报告, 8291 字节密文, Anthropic 反滥用测试, 账号农场检测, 本地端口代理误判, Electron 客户端遥测审计, how to audit Claude Desktop telemetry, how to check device fingerprinting, Claude Desktop spyware tutorial, desktop app outbound firewall rule, 客户端设备风控 实操, Claude Code 隐私自查 教程",
+    "h1": "Claude Desktop 里查出 Umber Finch：为什么 153 次系统查询不等于 153 项数据外传",
+    "summary": "把 153、136、26、20 与 8291 这五个数放回各自的证据层，再写一个不联网的本地自查脚本，判断客户端到底能看见什么、又证明了什么。",
+    "body": """<p>12 月 25 日晚的两份记录摆在一起是矛盾的：Windows 版离线运行一次 <code>Umber Finch</code>，数出 153 次系统查询、136 个字段；同一晚真机重新登录抓包，服务器只点名 26 个检查项。把这两个数字叠成一个，就得到“间谍软件”；把它们分开，才看得出真正该追问的是什么。</p>
+<p>12 月 28 日凌晨，Anthropic 旗下 Claude Code 团队的 Addy Osmani 在 X 上确认：这是部分 Claude Desktop 账号上的反滥用测试，目标是批量养号与转卖访问权限，未读取聊天记录，测试已经关闭（腾讯新闻、新智元 12 月 28 日报道；Hacker News 同日该话题 1636 分）。回应很快，但四个问题得分开回答。</p>
+<h2>四层证据别叠在一起</h2>
+<table><tr><th>层级</th><th>已记录的数字</th><th>能推出的结论</th></tr>
+<tr><td>能力（离线）</td><td>153 次查询 / 136 个字段</td><td>模块能读到什么，部分输入为占位值</td></tr>
+<tr><td>触发（线上）</td><td>服务器指定 26 项，约 2 秒回 20 个直接字段 + 8291 字节密文</td><td>确实发生回传，且绑定账号与组织标识</td></tr>
+<tr><td>开关</td><td>个人设置只有使用统计开关；12 月 23 日缓存显示默认关闭</td><td>是否启用由服务端下发密钥决定</td></tr>
+<tr><td>告知</td><td>12 月 10 日生效的隐私政策含系统信息、设备标识、时区与防欺诈</td><td>12 月 28 日检索全文未见 keyboard / mouse / proxy / hardware / BIOS / TPM</td></tr></table>
+<p>这组数字出自 GitHub 项目 LiteLoaderCC 的逆向报告（落款 12 月 25 日）与 X 用户 @WildVariable01 的披露，不是官方清单。新智元 12 月 28 日还专门纠了一处口径：网传 128 项清单里最后 19 项属于 Claude Code 命令行的另一套逻辑，不能算进桌面版模块；离线查遍本机也不等于上线后全部上传。反过来说，20 个直接字段之外还有一份没解开的 8291 字节密文，“未见读取聊天正文”同样只是已观察命令范围内的结论。</p>
+<h2>服务器给密钥，本地在受限环境里执行</h2>
+<p>按太平洋电脑网与新智元转述的拆解，Windows 客户端里有加密文件 <code>umber-finch.bin</code>，登录后向 <code>device_check_token</code> 请求；服务端返回密钥与检查清单，本地解密后把检查代码放进受限虚拟机 / WebAssembly 执行，再用系统接口读 CPU、显卡、TPM 公钥、Secure Boot、hosts 文件改动、活动监听端口以及 Frida、Sandboxie 等调试或虚拟化痕迹。最惹眼的是按服务器要求统计主窗口 5 秒内的键鼠操作次数：代码只计数，不读按键内容、鼠标坐标或输入文字。</p>
+<p>这套设计的要害不在数据多，而在可见性归属：<em>查什么由服务器动态决定</em>。你在本地翻一遍安装包，最多得到能力集合，不是某次登录的实际行为日志；而客户端又没有一个用户可关的设备检查开关。反滥用本身不是新鲜事，银行客户端与游戏反作弊做了二十年；争议落在知情边界——用户同意的是时区与设备标识，还是端口快照与键鼠节奏。</p>
+<h2>端口启发式为什么容易误伤</h2>
+<p>把“某个常见端口被占用”当代理工具特征，误判成本全落在用户头上：7890 上跑的不是 Clash，也可能被标成代理。下面这段不联网、不挂钩子的标准库脚本只做两件事——列出同类设备检查能顺手读到的本机信号，并用一个固定的 netstat 样例演示端口碰撞。在本机 Windows 11 实跑的输出紧跟在代码后面；样例中的 7890 与 pid 4120 是构造的，不是本机真实进程。</p>
+<pre><code>import hashlib
+import os
+import platform
+import time
+
+PROXY_PORTS = {7890: "Clash", 7891: "Clash", 10809: "Sing-box", 1080: "SOCKS", 9050: "Tor", 9222: "CDP"}
+SAMPLE_NETSTAT = [
+    "TCP    0.0.0.0:7890    0.0.0.0:0    LISTENING    4120",
+    "TCP    127.0.0.1:3000  0.0.0.0:0    LISTENING    8124",
+]
+
+print("os:", platform.system(), platform.release(), "machine:", platform.machine())
+off = -time.timezone // 3600
+print("tz: UTC%+03d:00  cpu: %d" % (off, os.cpu_count()))
+print("domain_env_set:", bool(os.environ.get("USERDOMAIN")))
+hosts = os.path.join(os.environ.get("SystemRoot", ""), "System32", "drivers", "etc", "hosts")
+if os.path.isfile(hosts):
+    raw = open(hosts, "rb").read()
+    print("hosts_bytes:", len(raw), "sha256_12:", hashlib.sha256(raw).hexdigest()[:12])
+else:
+    print("hosts_bytes: unavailable")
+hits = []
+for line in SAMPLE_NETSTAT:
+    p = line.split()
+    port = int(p[1].rsplit(":", 1)[1])
+    if port in PROXY_PORTS:
+        hits.append("port %d -&gt; %s (pid %s)" % (port, PROXY_PORTS[port], p[4]))
+print("proxy_port_hits:", len(hits), hits)
+print("input_counter: not observable from stdlib (needs OS-level hook)")
+</code></pre>
+<pre><code>os: Windows 11 machine: AMD64
+tz: UTC+08:00  cpu: 12
+domain_env_set: True
+hosts_bytes: 1060 sha256_12: cc0c3ae3e302
+proxy_port_hits: 1 ['port 7890 -&gt; Clash (pid 4120)']
+input_counter: not observable from stdlib (needs OS-level hook)</code></pre>
+<p>注意最后一行：<code>input_counter</code> 在纯 Python 里读不到，5 秒键鼠计数必须靠操作系统级钩子或原生模块，这也解释了为什么第三方离线报告能列出它、却无法从普通用户态脚本里复现它。</p>
+<h2>把口径做成可复跑的证据闸门</h2>
+<p>隐私政策的关键词检查同样别凭印象。下面脚本只使用腾讯新闻与新智元 12 月 28 日引述的政策条款片段（不是全量政策镜像），逐词核对，并把离线与线上的分母分开算：</p>
+<pre><code># Clause excerpts quoted by Tencent News / Aiera on 2026-12-28 (not a full policy download)
+CLAUSE = "receive system information, device identifiers and timezone to prevent fraud and abuse"
+TERMS = ["system information", "device identifier", "timezone",
+         "keyboard", "mouse", "proxy", "hardware", "BIOS", "TPM"]
+for term in TERMS:
+    print("%-18s %s" % (term, "IN POLICY" if term in CLAUSE else "NOT IN POLICY"))
+print("offline: 153 queries / 136 fields; live_selected: 26 checks")
+print("26/153 = %.1f%% of queries, 26/136 = %.1f%% of fields" % (26 / 153 * 100, 26 / 136 * 100))
+print("direct_fields: 20   cipher_bytes: 8291   reply_seconds: 2")
+print("5s_input_window: counts only (no key content / no coordinates)")
+</code></pre>
+<pre><code>system information IN POLICY
+device identifier  IN POLICY
+timezone           IN POLICY
+keyboard           NOT IN POLICY
+mouse              NOT IN POLICY
+proxy              NOT IN POLICY
+hardware           NOT IN POLICY
+BIOS               NOT IN POLICY
+TPM                NOT IN POLICY
+offline: 153 queries / 136 fields; live_selected: 26 checks
+26/153 = 17.0% of queries, 26/136 = 19.1% of fields
+direct_fields: 20   cipher_bytes: 8291   reply_seconds: 2
+5s_input_window: counts only (no key content / no coordinates)</code></pre>
+<p>26 项线上检查只占离线 153 次查询的 17.0%、136 个字段的 19.1%。这两个百分比不是“只传了一小部分所以没事”，而是提醒你：<strong>能力清单和实际回传必须记为两行，任何一行单独拿出来都会误导。</strong></p>
+<h2>什么情况下这招不管用</h2>
+<p>离线反编译不能证明数据外传，8291 字节密文没被解开，真机抓包目前只有一家来源，macOS 版发现了同名模块却还没有抓包确认；作者自述曾被封号，动机会影响解读但不能代替证据。政策关键词闸门只覆盖引述片段，如果 Anthropic 日后补齐披露，这份闸门要跟着改。对个人来说，更可操作的不是“要不要卸载”，而是把桌面客户端当成一个会主动联网的第三方进程：用系统出站防火墙限制它、别给它管理员权限、需要可审计时优先用开源 CLI；对企业，则是把这类设备检查纳入软件准入清单，要求厂商写明字段、保留期与关闭方式。测试已经关了，但服务器下发的那把钥匙还在不在，只能等官方说明。</p>""",
+    "related": [
+        ("Claude 静默删训练数据：Agent 流水线的控制平面为什么靠不住", "blog/silent-data-mutation-agent-pipeline-2026/"),
+        ("Agent 沙箱的 Windows WFP 缺口：本地边界怎么验", "blog/agent-sandbox-runtime-wfp-gaps-2026/"),
+        ("Proxmox 控制台整数溢出：版本闸门与权限审计", "blog/proxmox-spiceterm-resize-cve-2026-157312-2026/")
+    ]
+},
+{
+    "slug": "sha512-38-step-collision-verify-2026",
+    "category": "security",
+    "date": "2026-12-28",
+    "updated": "2026-12-28",
+    "tags": ["SHA-512", "碰撞攻击", "密码分析", "复现验证"],
+    "title": "自己验一遍 SHA-512 的 38 步碰撞：两条 256 字节消息为何撞出同一摘要，而完整 SHA-512 没被攻破",
+    "description": "用纯 Python 复现 ePrint 2026/3595 的 38 步标准 IV 碰撞消息对，核对 39 步与 80 步分叉，并复算 37 到 39 步的复杂度断崖与内存账。",
+    "keywords": "SHA-512 碰撞攻击, 38-step SHA-512 collision, ePrint 2026/3595, Yuan Yu SHA-512, SHA-512 37 步碰撞, 2^52.39, 2^53.58, 2^93.01, SAT 差分特征搜索, message modification, SHA-512 如何自查, SHA-512 碰撞 复现教程, step-reduced SHA-512 verify python, SHA-512 80 步安全余量, SHA-256 38 步, Collision Atlas, 密码敏捷性 crypto agility, how to verify SHA-512 collision, reduced round SHA-512 attack explained, 哈希碰撞 实操, SHA-512 证书是否安全",
+    "h1": "自己验一遍 SHA-512 的 38 步碰撞：两条 256 字节消息为何撞出同一摘要，而完整 SHA-512 没被攻破",
+    "summary": "先把论文公开的碰撞消息对跑出同一个摘要，再看 38 到 39 步之间那道 7400 亿倍的断崖；复现公开结果和攻破标准算法是两码事。",
+    "body": """<p>把 Sitong Yuan 与 Hongbo Yu（清华大学，ePrint 2026/3595，12 月 23 日收到、12 月 25 日批准）论文 Table 4 的两条 256 字节消息喂进一个纯 Python 压缩函数，只跑前 38 步，两条消息给出同一个摘要 <code>1a9140fa…eacb</code>；步数改成 39 或 80，立刻分叉。这条 12 月 27 日冲上 Hacker News 625 分的结果，最容易被读错的地方正是“38 步”这三个字。</p>
+<h2>先复现，再谈意义</h2>
+<p>Collision Atlas 把论文 Table 4 的十六进制消息对转成了可下载文件，也列出了中间链接值。下面这段实现不依赖任何第三方库，对包括填充块在内的每个 1024 位块只执行前 <code>n</code> 步压缩，保留 feed-forward；把 <code>n</code> 从 38 改到 39 或 80 就能看到分叉点。在本机实跑的输出逐字如下：</p>
+<pre><code>import hashlib
+
+M = (1 &lt;&lt; 64) - 1
+IV = [0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
+      0x510E527FADE682D1, 0x9B05688C2B3E6C1F, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179]
+K = [0x428A2F98D728AE22, 0x7137449123EF65CD, 0xB5C0FBCFEC4D3B2F, 0xE9B5DBA58189DBBC,
+     0x3956C25BF348B538, 0x59F111F1B605D019, 0x923F82A4AF194F9B, 0xAB1C5ED5DA6D8118,
+     0xD807AA98A3030242, 0x12835B0145706FBE, 0x243185BE4EE4B28C, 0x550C7DC3D5FFB4E2,
+     0x72BE5D74F27B896F, 0x80DEB1FE3B1696B1, 0x9BDC06A725C71235, 0xC19BF174CF692694,
+     0xE49B69C19EF14AD2, 0xEFBE4786384F25E3, 0x0FC19DC68B8CD5B5, 0x240CA1CC77AC9C65,
+     0x2DE92C6F592B0275, 0x4A7484AA6EA6E483, 0x5CB0A9DCBD41FBD4, 0x76F988DA831153B5,
+     0x983E5152EE66DFAB, 0xA831C66D2DB43210, 0xB00327C898FB213F, 0xBF597FC7BEEF0EE4,
+     0xC6E00BF33DA88FC2, 0xD5A79147930AA725, 0x06CA6351E003826F, 0x142929670A0E6E70,
+     0x27B70A8546D22FFC, 0x2E1B21385C26C926, 0x4D2C6DFC5AC42AED, 0x53380D139D95B3DF,
+     0x650A73548BAF63DE, 0x766A0ABB3C77B2A8, 0x81C2C92E47EDAEE6, 0x92722C851482353B,
+     0xA2BFE8A14CF10364, 0xA81A664BBC423001, 0xC24B8B70D0F89791, 0xC76C51A30654BE30,
+     0xD192E819D6EF5218, 0xD69906245565A910, 0xF40E35855771202A, 0x106AA07032BBD1B8,
+     0x19A4C116B8D2D0C8, 0x1E376C085141AB53, 0x2748774CDF8EEB99, 0x34B0BCB5E19B48A8,
+     0x391C0CB3C5C95A63, 0x4ED8AA4AE3418ACB, 0x5B9CCA4F7763E373, 0x682E6FF3D6B2B8A3,
+     0x748F82EE5DEFB2FC, 0x78A5636F43172F60, 0x84C87814A1F0AB72, 0x8CC702081A6439EC,
+     0x90BEFFFA23631E28, 0xA4506CEBDE82BDE9, 0xBEF9A3F7B2C67915, 0xC67178F2E372532B,
+     0xCA273ECEEA26619C, 0xD186B8C721C0C207, 0xEADA7DD6CDE0EB1E, 0xF57D4F7FEE6ED178,
+     0x06F067AA72176FBA, 0x0A637DC5A2C898A6, 0x113F9804BEF90DAE, 0x1B710B35131C471B,
+     0x28DB77F523047D84, 0x32CAAB7B40C72493, 0x3C9EBE0A15C9BEBC, 0x431D67C49C100D4C,
+     0x4CC5D4BECB3E42B6, 0x597F299CFC657E2A, 0x5FCB6FAB3AD6FAEC, 0x6C44198C4A475817]
+
+def rotr(x, n):
+    return ((x &gt;&gt; n) | (x &lt;&lt; (64 - n))) &amp; M
+
+def compress(cv, blk, n):
+    w = [int.from_bytes(blk[i:i + 8], "big") for i in range(0, 128, 8)]
+    for t in range(16, n):
+        s0 = rotr(w[t - 15], 1) ^ rotr(w[t - 15], 8) ^ (w[t - 15] &gt;&gt; 7)
+        s1 = rotr(w[t - 2], 19) ^ rotr(w[t - 2], 61) ^ (w[t - 2] &gt;&gt; 6)
+        w.append((w[t - 16] + s0 + w[t - 7] + s1) &amp; M)
+    a, b, c, d, e, f, g, h = cv
+    for t in range(n):
+        t1 = (h + (rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)) + ((e &amp; f) ^ (~e &amp; g)) + K[t] + w[t]) &amp; M
+        t2 = ((rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)) + ((a &amp; b) ^ (a &amp; c) ^ (b &amp; c))) &amp; M
+        h, g, f, e, d, c, b, a = g, f, e, (d + t1) &amp; M, c, b, a, (t1 + t2) &amp; M
+    return [(x + y) &amp; M for x, y in zip(cv, (a, b, c, d, e, f, g, h))]
+
+def digest(data, n):
+    pad = bytearray(data)
+    pad.append(128)
+    pad += bytes((112 - len(pad) % 128) % 128) + (len(data) * 8).to_bytes(16, "big")
+    cv = list(IV)
+    for off in range(0, len(pad), 128):
+        cv = compress(cv, pad[off:off + 128], n)
+    return b"".join(x.to_bytes(8, "big") for x in cv)
+
+A = bytes.fromhex("00000fc3000000015120202612150002dfc91da81ff1f22783bc3dc2723512b4535f243c00f47c3033f8f79645b91911f83664c35ca58693c115b8b229d14810b20e4cff50bfcb4a788abd66b6cca6b64e3863d9bd587b843f059ba426437dea18b7bb1301c74067ead75799c8aa5fb9f1d5e0c0d67bdb3d000000c9eb4e6cfd6bfefdfb364c15cda101779d4e2fdb58b2486888f2319acd52571b2d6961cef41e4439268e0c37494b7ccb621e6056d80bd78a116dde298900000000000000201eb3db1a7efca79ef2936efecc7920dea00012ebf7d6cf5e5efcacd7b578aba6741098edf36f5ea1794c54b381a65c71687916835ad9fa5212341d521e125e4d")
+B = bytes.fromhex("00000fc3000000015120202612150002dfc91da81ff1f22783bc3dc2723512b4535f243c00f47c3033f8f79645b91911f83664c35ca58693c115b8b229d14810b20e4cff50bfcb4a788abd66b6cca6b64e3863d9bd587b843f059ba426437dea18b7bb1301c74067ead75799c8aa5fb9f1d5e0c0d67bdb3d000000c9eb4e6cfd6bfefdfb364c15cda101779d4e2fdb58b2486888f2319acd52571b2d6961cef41e4439268e0c37494b7ccb621e6056d80bd78a116dde2989ffffffffffffffe11eb3db1a7efca77ef2936efecc7920de9ffc12ebf7d6ce5e5efcacd7b578aba6741098edf36f5ea1794c54b381a65c71687916835ad9fa5212341d521e125e6d")
+
+print("len:", len(A), len(B), "diff_bytes:", sum(x != y for x, y in zip(A, B)),
+      "diff_bits:", sum((x ^ y).bit_count() for x, y in zip(A, B)))
+print("38 equal:", digest(A, 38) == digest(B, 38), digest(A, 38).hex()[:32])
+print("39 equal:", digest(A, 39) == digest(B, 39))
+print("80 equal:", digest(A, 80) == digest(B, 80), "stdlib_match:", digest(A, 80) == hashlib.sha512(A).digest())
+</code></pre>
+<pre><code>len: 256 256 diff_bytes: 13 diff_bits: 76
+38 equal: True 1a9140fa669564e57565ad62d370d996
+39 equal: False
+80 equal: False stdlib_match: True</code></pre>
+<p>两条消息只有 13 个字节、76 个比特不同，38 步摘要完全一致，且我们自己的 80 步实现与标准库 <code>hashlib.sha512</code> 逐字节吻合——这排除了“实现写错了所以撞上”的可能。按 Collision Atlas 给出的解剖，差分在第二块进入（76 比特），在第二块第 15 步达到 152 比特峰值，到第 25 步塌缩为 0，第 39 步开始分叉。</p>
+<h2>真正的看点是 38 到 39 步之间的断崖</h2>
+<p>摘要里最反直觉的一组数字是“37 步与 38 步都实用，39 步却只降了 8 个比特”。用论文和 Hacker News 讨论里引用的数值复算一遍账：</p>
+<pre><code>steps = [
+    ("37", 52.39, 99.29 / 1024, "practical std-IV"),
+    ("38", 53.58, 7.06, "practical std-IV"),
+    ("39", 93.01, 40 / 1024, "semi-free-start"),
+]
+print("steps  log2(cost)   cost          mem_GiB   status")
+for name, e, mem, tag in steps:
+    print("%-5s  %9.2f  ~2^%-5.2f  %8.3f   %s" % (name, e, e, mem, tag))
+print("37-&gt;38 work x%.2f  mem x%.1f" % (2 ** (53.58 - 52.39), 7.06 / (99.29 / 1024)))
+print("38-&gt;39 work x%.3e  (38-step cost reduction ~%.1f bits)" % (2 ** (93.01 - 53.58), 99.0 - 53.58))
+print("full SHA-512: 80 steps, margin=%d, birthday=2^256" % (80 - 38))
+</code></pre>
+<pre><code>steps  log2(cost)   cost          mem_GiB   status
+37         52.39  ~2^52.39     0.097   practical std-IV
+38         53.58  ~2^53.58     7.060   practical std-IV
+39         93.01  ~2^93.01     0.039   semi-free-start
+37-&gt;38 work x2.28  mem x72.8
+38-&gt;39 work x7.406e+11  (38-step cost reduction ~45.4 bits)
+full SHA-512: 80 steps, margin=42, birthday=2^256</code></pre>
+<p>37 步到 38 步，工作量只涨 2.28 倍，内存却从 99.29 MiB 跳到 7.06 GiB，涨了 72.8 倍——这是一次典型的用内存换搜索次数；38 步相对此前 <code>2^99.0</code> 降了约 45.4 个比特，才把理论值拉进“可在单卡上跑几天”的区间。而 38 到 39 步工作量暴涨约 7.4×10<sup>11</sup> 倍，因为 39 步走的是另一条路：把两字 <code>(W16,W17)</code> 钉死扩展到 64 位字，配合定向 SAT 特征搜索、自由选择 A3 与桶式逐比特搜索，得到 <code>2^93.01</code>（40 MiB、零预计算），且只以半自由起始碰撞做了验证。</p>
+<p>37、38 步的提速来自三处工程组合：消息差分结构提前一步收尾；SAT 搜索固定早期 A-word 差分为零并控制第 12–17 步条件；37 步对 CV[0] 做快速早退过滤，38 步用缓存分组的窗口位图匹配。作者之一 Hongbo Yu 也是当年 MD5 与 SHA-1 碰撞论文的共同作者，方法谱系一脉相承（Hacker News 12 月 27–28 日讨论）。</p>
+<h2>38 / 80 之间还隔着 42 步</h2>
+<p>标准 SHA-512 有 80 步，本次结果覆盖 38 步，余量 42 步；Collision Atlas 明确标注 <code>full: false</code>，两条消息在完整 SHA-512 下摘要不同。HN 评论区按 5.9×10<sup>15</sup> 与 1.35×10<sup>16</sup> 次操作估算，RTX 5090 上 37 步约 3–7 天、38 步约 7–16 天，39 步则以百亿年计——这是社区硬件推算，不是论文实测。同样需要澄清的是 AI 的角色：论文公开摘要没有量化任何 AI 加速，评论引用的论文说明称核心研究思路与方法由作者提出，AI 智能体主要用于代码实现。</p>
+<h2>什么情况下这招不管用</h2>
+<p>别据此停用 TLS、Git、包签名里的 SHA-512：缩减轮数碰撞在密码分析里很常见，不构成对完整算法的破解，7 GiB 内存与 <code>2^53.58</code> 次压缩也远不是“笔记本随手伪造证书”。真正需要动的是两类系统：自己裁剪或减少了压缩轮数的非标准哈希用法，以及需要维持 10–20 年以上安全寿命、却没有算法切换路径的长期档案与固件签名——后者应保留密码敏捷性，例如转向不受长度扩展影响的 SHA-512/256 或 SHA-3 家族。另外，本文脚本复现的是<em>已公开的消息对</em>，不是找碰撞的搜索器；把它当成攻击工具会失望，当成验收与教学工具正合适。</p>""",
+    "related": [
+        ("后量子 SSH 密钥：最弱一环与本机负结果", "blog/pq-ssh-yubikey-agent-2026/"),
+        ("Redis CI 签名密钥轮换：事件复盘与脚本节奏", "blog/redis-ci-signing-key-rotation-2026/"),
+        ("AirDrop 零点击漏洞：双 DER 解析器与证书链边界", "blog/airdrop-zero-click-cve-2026-114015-2026/")
+    ]
+},
+{
     "slug": "proxmox-spiceterm-resize-cve-2026-157312-2026",
     "category": "security",
     "date": "2026-12-27",

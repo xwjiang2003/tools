@@ -6,6 +6,215 @@
 """
 
 ARTICLES_EN = {
+"claude-desktop-umber-finch-audit-2026": {
+    "slug": "claude-desktop-umber-finch-audit-2026",
+    "category": "security",
+    "date": "2026-12-28",
+    "updated": "2026-12-28",
+    "tags": ["Claude Desktop", "Umber Finch", "device fingerprint", "client privacy"],
+    "title": "Umber Finch inside Claude Desktop: why 153 offline system queries are not 153 leaked fields | DevTools Blog",
+    "description": "Separate the four evidence layers behind Umber Finch: 153 offline queries, 26 live checks, 20 direct fields and an 8291-byte ciphertext, plus a local audit script.",
+    "keywords": "Claude Desktop Umber Finch, Umber Finch device check, how to audit Claude Desktop telemetry, how to check device fingerprinting, Claude Desktop privacy policy keyboard mouse, LiteLoaderCC Anti-Check, device_check_token, 153 system queries, 136 field report, 8291 byte ciphertext, Anthropic anti abuse test, account farm detection, proxy port false positive, Electron client telemetry audit, Claude Desktop spyware tutorial, desktop app outbound firewall rule, client device fraud check step-by-step, Claude Code privacy audit, umber-finch.bin, server driven WASM checks",
+    "h1": "Umber Finch inside Claude Desktop: why 153 offline system queries are not 153 leaked fields",
+    "summary": "Put 153, 136, 26, 20 and 8291 back into their own evidence layers, then run an offline script that shows what a client can see versus what has actually been proven.",
+    "body": """<p>Two records from the evening of December 25 do not fit together: an offline run of Windows Claude Desktop counted 153 system queries and 136 fields from a module named <code>Umber Finch</code>, while a live login capture the same evening shows the server selecting only 26 checks. Stack the two numbers and you get "spyware". Separate them and the real question surfaces.</p>
+<p>Early on December 28, Addy Osmani of Anthropic's Claude Code team confirmed on X that this was an anti-abuse test on a subset of Claude Desktop accounts, aimed at account farms and resold access; he said chat content was not read and the test had been turned off (Tencent News and Aiera, December 28; the Hacker News thread reached 1636 points the same day). The response was fast, but four distinct questions remain.</p>
+<h2>Four evidence layers, never stacked</h2>
+<table><tr><th>Layer</th><th>Recorded numbers</th><th>What it justifies</th></tr>
+<tr><td>Capability (offline)</td><td>153 queries / 136 fields</td><td>What the module can read; some inputs were placeholders</td></tr>
+<tr><td>Trigger (live)</td><td>26 server-selected checks; 20 direct fields plus an 8291-byte ciphertext in about 2 seconds</td><td>Data did leave the host, tied to account and org identifiers</td></tr>
+<tr><td>Switch</td><td>Only a usage-statistics toggle for users; a December 23 local cache showed device checks off by default</td><td>Activation is decided server-side with a delivered key</td></tr>
+<tr><td>Disclosure</td><td>The privacy policy effective December 10 covers system information, device identifiers, timezone and fraud prevention</td><td>A December 28 full-text check found no keyboard, mouse, proxy, hardware, BIOS or TPM terms</td></tr></table>
+<p>These numbers come from the LiteLoaderCC reverse-engineering report dated December 25 and posts by X user @WildVariable01, not from an official inventory. Aiera also flagged a conflation on December 28: 19 items in a widely shared 128-item list belong to the Claude Code CLI rather than the desktop module, and an offline sweep is not an upload log. In the other direction, 20 direct fields came back alongside an 8291-byte ciphertext that nobody has decrypted, so "no chat content read" is only a claim about the commands observed so far.</p>
+<h2>Server delivers the key, local code runs in a sandbox</h2>
+<p>According to the teardown summarized by Pacific Computer Network and Aiera, the Windows client ships an encrypted <code>umber-finch.bin</code>, calls <code>device_check_token</code> after login, and receives a key plus a check list. The decrypted checks run in a restricted VM or WebAssembly module and query CPU and GPU details, TPM public key, Secure Boot, hosts-file modifications, listening ports, and debugging or virtualization tooling such as Frida and Sandboxie. The most contested item counts keyboard and mouse events in the main window over 5 seconds: counts only, no key content, no pointer coordinates, no typed text.</p>
+<p>The design point is not the volume of data but who controls visibility: <em>the server decides which checks run</em>. Reading the installed bundle gives you a capability set, not a per-login behavior log, and there is no user-facing switch for device checks. Anti-fraud telemetry is nothing new in banking apps or game anti-cheat; the dispute is about the consent boundary, between timezone and device identifiers on one side and port snapshots and input cadence on the other.</p>
+<h2>Why port heuristics misfire</h2>
+<p>Treating "a known port is occupied" as a proxy signature pushes the cost of a false positive onto the user: something other than Clash can listen on 7890. The following stdlib-only script makes no network calls and installs no hooks. It prints the host signals such a check can read and uses a fixed netstat fixture to demonstrate port collision. Output below is verbatim from a Windows 11 run; the 7890 / pid 4120 line is constructed, not a real local process.</p>
+<pre><code>import hashlib
+import os
+import platform
+import time
+
+PROXY_PORTS = {7890: "Clash", 7891: "Clash", 10809: "Sing-box", 1080: "SOCKS", 9050: "Tor", 9222: "CDP"}
+SAMPLE_NETSTAT = [
+    "TCP    0.0.0.0:7890    0.0.0.0:0    LISTENING    4120",
+    "TCP    127.0.0.1:3000  0.0.0.0:0    LISTENING    8124",
+]
+
+print("os:", platform.system(), platform.release(), "machine:", platform.machine())
+off = -time.timezone // 3600
+print("tz: UTC%+03d:00  cpu: %d" % (off, os.cpu_count()))
+print("domain_env_set:", bool(os.environ.get("USERDOMAIN")))
+hosts = os.path.join(os.environ.get("SystemRoot", ""), "System32", "drivers", "etc", "hosts")
+if os.path.isfile(hosts):
+    raw = open(hosts, "rb").read()
+    print("hosts_bytes:", len(raw), "sha256_12:", hashlib.sha256(raw).hexdigest()[:12])
+else:
+    print("hosts_bytes: unavailable")
+hits = []
+for line in SAMPLE_NETSTAT:
+    p = line.split()
+    port = int(p[1].rsplit(":", 1)[1])
+    if port in PROXY_PORTS:
+        hits.append("port %d -&gt; %s (pid %s)" % (port, PROXY_PORTS[port], p[4]))
+print("proxy_port_hits:", len(hits), hits)
+print("input_counter: not observable from stdlib (needs OS-level hook)")
+</code></pre>
+<pre><code>os: Windows 11 machine: AMD64
+tz: UTC+08:00  cpu: 12
+domain_env_set: True
+hosts_bytes: 1060 sha256_12: cc0c3ae3e302
+proxy_port_hits: 1 ['port 7890 -&gt; Clash (pid 4120)']
+input_counter: not observable from stdlib (needs OS-level hook)</code></pre>
+<p>Notice the last line: <code>input_counter</code> is invisible to plain Python. A 5-second keystroke count needs an OS-level hook or native module, which is why a third-party offline report can list it while an ordinary user-space script cannot reproduce it.</p>
+<h2>Turn the wording into a repeatable gate</h2>
+<p>Do not judge the privacy policy from memory either. This script uses only the clause excerpts quoted by Tencent News and Aiera on December 28 (not a full policy mirror), checks terms one by one, and keeps the offline and live denominators apart:</p>
+<pre><code># Clause excerpts quoted by Tencent News / Aiera on 2026-12-28 (not a full policy download)
+CLAUSE = "receive system information, device identifiers and timezone to prevent fraud and abuse"
+TERMS = ["system information", "device identifier", "timezone",
+         "keyboard", "mouse", "proxy", "hardware", "BIOS", "TPM"]
+for term in TERMS:
+    print("%-18s %s" % (term, "IN POLICY" if term in CLAUSE else "NOT IN POLICY"))
+print("offline: 153 queries / 136 fields; live_selected: 26 checks")
+print("26/153 = %.1f%% of queries, 26/136 = %.1f%% of fields" % (26 / 153 * 100, 26 / 136 * 100))
+print("direct_fields: 20   cipher_bytes: 8291   reply_seconds: 2")
+print("5s_input_window: counts only (no key content / no coordinates)")
+</code></pre>
+<pre><code>system information IN POLICY
+device identifier  IN POLICY
+timezone           IN POLICY
+keyboard           NOT IN POLICY
+mouse              NOT IN POLICY
+proxy              NOT IN POLICY
+hardware           NOT IN POLICY
+BIOS               NOT IN POLICY
+TPM                NOT IN POLICY
+offline: 153 queries / 136 fields; live_selected: 26 checks
+26/153 = 17.0% of queries, 26/136 = 19.1% of fields
+direct_fields: 20   cipher_bytes: 8291   reply_seconds: 2
+5s_input_window: counts only (no key content / no coordinates)</code></pre>
+<p>The 26 live checks are 17.0% of the 153 offline queries and 19.1% of the 136 fields. Those percentages are not an all-clear; they are a reminder to <strong>record capability and actual egress as two separate rows</strong>, because quoting either row alone misleads.</p>
+<h2>When this approach stops working</h2>
+<p>Offline reverse engineering cannot prove exfiltration, the 8291-byte ciphertext remains unread, live capture has one source so far, and the macOS module has been located in code without a capture; the researcher's own account-ban history shapes motive but is not evidence. The keyword gate covers quoted clauses only and must be revised if Anthropic publishes fuller disclosure. For individuals, the actionable move is not necessarily uninstalling: treat any desktop client as a third-party process that initiates outbound traffic, restrict it with a host firewall, avoid granting admin rights, and prefer an auditable open-source CLI when your threat model demands it. For teams, put device checks into the software-admission checklist and require vendors to name fields, retention and opt-out. The test is off, but whether the server-held key remains is still an open question.</p>""",
+    "related": [
+        ("Silent data mutation in agent pipelines: why the control plane fails", "blog/silent-data-mutation-agent-pipeline-2026/"),
+        ("Windows WFP gaps in an agent sandbox: testing the local boundary", "blog/agent-sandbox-runtime-wfp-gaps-2026/"),
+        ("Proxmox console integer overflow: version gates and permission audits", "blog/proxmox-spiceterm-resize-cve-2026-157312-2026/")
+    ]
+},
+"sha512-38-step-collision-verify-2026": {
+    "slug": "sha512-38-step-collision-verify-2026",
+    "category": "security",
+    "date": "2026-12-28",
+    "updated": "2026-12-28",
+    "tags": ["SHA-512", "collision attack", "cryptanalysis", "verification"],
+    "title": "Verifying the 38-step SHA-512 collision yourself: two 256-byte messages, one digest, and why full SHA-512 stands",
+    "description": "Reproduce the 38-step standard-IV collision from ePrint 2026/3595 in pure Python, check the 39- and 80-step divergence, and recompute the complexity cliff.",
+    "keywords": "SHA-512 collision attack, 38-step SHA-512 collision, ePrint 2026/3595, Yuan Yu SHA-512, 37-step SHA-512, 2^52.39, 2^53.58, 2^93.01, SAT characteristic search, message modification, how to verify SHA-512 collision, step-reduced SHA-512 verify python, SHA-512 80-step security margin, SHA-256 38 steps, Collision Atlas, crypto agility, reduced round SHA-512 attack explained, SHA-512 certificate safety, SHA-512 collision tutorial, how to check SHA-512 implementation, hash collision step-by-step",
+    "h1": "Verifying the 38-step SHA-512 collision yourself: two 256-byte messages, one digest, and why full SHA-512 stands",
+    "summary": "Run the published colliding pair first, then price the 740-billion-fold cliff between step 38 and step 39; reproducing a result is not breaking the standard.",
+    "body": """<p>Feed the two 256-byte messages from Table 4 of Sitong Yuan and Hongbo Yu (Tsinghua University, ePrint 2026/3595, received December 23, approved December 25) into a pure-Python compression function limited to 38 steps and both produce the same digest, <code>1a9140fa...eacb</code>. Change the limit to 39 or 80 and they diverge immediately. The word most often misread in this December 27 Hacker News story (625 points) is "38-step".</p>
+<h2>Reproduce first, interpret second</h2>
+<p>Collision Atlas transcribed the Table 4 pair into downloadable bytes and also lists the intermediate chaining value. The implementation below uses no third-party packages and applies only the first <code>n</code> compression steps to every 1024-bit block, including padding, with feed-forward preserved. Changing <code>n</code> to 39 or 80 shows the divergence point. Verbatim local output follows the code:</p>
+<pre><code>import hashlib
+
+M = (1 &lt;&lt; 64) - 1
+IV = [0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
+      0x510E527FADE682D1, 0x9B05688C2B3E6C1F, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179]
+K = [0x428A2F98D728AE22, 0x7137449123EF65CD, 0xB5C0FBCFEC4D3B2F, 0xE9B5DBA58189DBBC,
+     0x3956C25BF348B538, 0x59F111F1B605D019, 0x923F82A4AF194F9B, 0xAB1C5ED5DA6D8118,
+     0xD807AA98A3030242, 0x12835B0145706FBE, 0x243185BE4EE4B28C, 0x550C7DC3D5FFB4E2,
+     0x72BE5D74F27B896F, 0x80DEB1FE3B1696B1, 0x9BDC06A725C71235, 0xC19BF174CF692694,
+     0xE49B69C19EF14AD2, 0xEFBE4786384F25E3, 0x0FC19DC68B8CD5B5, 0x240CA1CC77AC9C65,
+     0x2DE92C6F592B0275, 0x4A7484AA6EA6E483, 0x5CB0A9DCBD41FBD4, 0x76F988DA831153B5,
+     0x983E5152EE66DFAB, 0xA831C66D2DB43210, 0xB00327C898FB213F, 0xBF597FC7BEEF0EE4,
+     0xC6E00BF33DA88FC2, 0xD5A79147930AA725, 0x06CA6351E003826F, 0x142929670A0E6E70,
+     0x27B70A8546D22FFC, 0x2E1B21385C26C926, 0x4D2C6DFC5AC42AED, 0x53380D139D95B3DF,
+     0x650A73548BAF63DE, 0x766A0ABB3C77B2A8, 0x81C2C92E47EDAEE6, 0x92722C851482353B,
+     0xA2BFE8A14CF10364, 0xA81A664BBC423001, 0xC24B8B70D0F89791, 0xC76C51A30654BE30,
+     0xD192E819D6EF5218, 0xD69906245565A910, 0xF40E35855771202A, 0x106AA07032BBD1B8,
+     0x19A4C116B8D2D0C8, 0x1E376C085141AB53, 0x2748774CDF8EEB99, 0x34B0BCB5E19B48A8,
+     0x391C0CB3C5C95A63, 0x4ED8AA4AE3418ACB, 0x5B9CCA4F7763E373, 0x682E6FF3D6B2B8A3,
+     0x748F82EE5DEFB2FC, 0x78A5636F43172F60, 0x84C87814A1F0AB72, 0x8CC702081A6439EC,
+     0x90BEFFFA23631E28, 0xA4506CEBDE82BDE9, 0xBEF9A3F7B2C67915, 0xC67178F2E372532B,
+     0xCA273ECEEA26619C, 0xD186B8C721C0C207, 0xEADA7DD6CDE0EB1E, 0xF57D4F7FEE6ED178,
+     0x06F067AA72176FBA, 0x0A637DC5A2C898A6, 0x113F9804BEF90DAE, 0x1B710B35131C471B,
+     0x28DB77F523047D84, 0x32CAAB7B40C72493, 0x3C9EBE0A15C9BEBC, 0x431D67C49C100D4C,
+     0x4CC5D4BECB3E42B6, 0x597F299CFC657E2A, 0x5FCB6FAB3AD6FAEC, 0x6C44198C4A475817]
+
+def rotr(x, n):
+    return ((x &gt;&gt; n) | (x &lt;&lt; (64 - n))) &amp; M
+
+def compress(cv, blk, n):
+    w = [int.from_bytes(blk[i:i + 8], "big") for i in range(0, 128, 8)]
+    for t in range(16, n):
+        s0 = rotr(w[t - 15], 1) ^ rotr(w[t - 15], 8) ^ (w[t - 15] &gt;&gt; 7)
+        s1 = rotr(w[t - 2], 19) ^ rotr(w[t - 2], 61) ^ (w[t - 2] &gt;&gt; 6)
+        w.append((w[t - 16] + s0 + w[t - 7] + s1) &amp; M)
+    a, b, c, d, e, f, g, h = cv
+    for t in range(n):
+        t1 = (h + (rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)) + ((e &amp; f) ^ (~e &amp; g)) + K[t] + w[t]) &amp; M
+        t2 = ((rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)) + ((a &amp; b) ^ (a &amp; c) ^ (b &amp; c))) &amp; M
+        h, g, f, e, d, c, b, a = g, f, e, (d + t1) &amp; M, c, b, a, (t1 + t2) &amp; M
+    return [(x + y) &amp; M for x, y in zip(cv, (a, b, c, d, e, f, g, h))]
+
+def digest(data, n):
+    pad = bytearray(data)
+    pad.append(128)
+    pad += bytes((112 - len(pad) % 128) % 128) + (len(data) * 8).to_bytes(16, "big")
+    cv = list(IV)
+    for off in range(0, len(pad), 128):
+        cv = compress(cv, pad[off:off + 128], n)
+    return b"".join(x.to_bytes(8, "big") for x in cv)
+
+A = bytes.fromhex("00000fc3000000015120202612150002dfc91da81ff1f22783bc3dc2723512b4535f243c00f47c3033f8f79645b91911f83664c35ca58693c115b8b229d14810b20e4cff50bfcb4a788abd66b6cca6b64e3863d9bd587b843f059ba426437dea18b7bb1301c74067ead75799c8aa5fb9f1d5e0c0d67bdb3d000000c9eb4e6cfd6bfefdfb364c15cda101779d4e2fdb58b2486888f2319acd52571b2d6961cef41e4439268e0c37494b7ccb621e6056d80bd78a116dde298900000000000000201eb3db1a7efca79ef2936efecc7920dea00012ebf7d6cf5e5efcacd7b578aba6741098edf36f5ea1794c54b381a65c71687916835ad9fa5212341d521e125e4d")
+B = bytes.fromhex("00000fc3000000015120202612150002dfc91da81ff1f22783bc3dc2723512b4535f243c00f47c3033f8f79645b91911f83664c35ca58693c115b8b229d14810b20e4cff50bfcb4a788abd66b6cca6b64e3863d9bd587b843f059ba426437dea18b7bb1301c74067ead75799c8aa5fb9f1d5e0c0d67bdb3d000000c9eb4e6cfd6bfefdfb364c15cda101779d4e2fdb58b2486888f2319acd52571b2d6961cef41e4439268e0c37494b7ccb621e6056d80bd78a116dde2989ffffffffffffffe11eb3db1a7efca77ef2936efecc7920de9ffc12ebf7d6ce5e5efcacd7b578aba6741098edf36f5ea1794c54b381a65c71687916835ad9fa5212341d521e125e6d")
+
+print("len:", len(A), len(B), "diff_bytes:", sum(x != y for x, y in zip(A, B)),
+      "diff_bits:", sum((x ^ y).bit_count() for x, y in zip(A, B)))
+print("38 equal:", digest(A, 38) == digest(B, 38), digest(A, 38).hex()[:32])
+print("39 equal:", digest(A, 39) == digest(B, 39))
+print("80 equal:", digest(A, 80) == digest(B, 80), "stdlib_match:", digest(A, 80) == hashlib.sha512(A).digest())
+</code></pre>
+<pre><code>len: 256 256 diff_bytes: 13 diff_bits: 76
+38 equal: True 1a9140fa669564e57565ad62d370d996
+39 equal: False
+80 equal: False stdlib_match: True</code></pre>
+<p>The messages differ in 13 bytes and 76 bits, their 38-step digests match exactly, and our own 80-step implementation matches <code>hashlib.sha512</code> byte for byte, ruling out an implementation accidents as the cause. According to Collision Atlas, the difference enters in block 2 (76 bits), peaks at 152 bits at block 2 step 15, collapses to zero at step 25, and diverges from step 39 onward.</p>
+<h2>The real story is the cliff between 38 and 39</h2>
+<p>The most counterintuitive numbers in the abstract are that 37 and 38 steps are "practical" while 39 steps improved by only 8 bits. Recompute the ledger from the paper and the values cited in the Hacker News discussion:</p>
+<pre><code>steps = [
+    ("37", 52.39, 99.29 / 1024, "practical std-IV"),
+    ("38", 53.58, 7.06, "practical std-IV"),
+    ("39", 93.01, 40 / 1024, "semi-free-start"),
+]
+print("steps  log2(cost)   cost          mem_GiB   status")
+for name, e, mem, tag in steps:
+    print("%-5s  %9.2f  ~2^%-5.2f  %8.3f   %s" % (name, e, e, mem, tag))
+print("37-&gt;38 work x%.2f  mem x%.1f" % (2 ** (53.58 - 52.39), 7.06 / (99.29 / 1024)))
+print("38-&gt;39 work x%.3e  (38-step cost reduction ~%.1f bits)" % (2 ** (93.01 - 53.58), 99.0 - 53.58))
+print("full SHA-512: 80 steps, margin=%d, birthday=2^256" % (80 - 38))
+</code></pre>
+<pre><code>steps  log2(cost)   cost          mem_GiB   status
+37         52.39  ~2^52.39     0.097   practical std-IV
+38         53.58  ~2^53.58     7.060   practical std-IV
+39         93.01  ~2^93.01     0.039   semi-free-start
+37-&gt;38 work x2.28  mem x72.8
+38-&gt;39 work x7.406e+11  (38-step cost reduction ~45.4 bits)
+full SHA-512: 80 steps, margin=42, birthday=2^256</code></pre>
+<p>Going from 37 to 38 steps multiplies work by only 2.28 while memory jumps from 99.29 MiB to 7.06 GiB, a factor of 72.8: a textbook time-memory trade. The 38-step result cuts roughly 45.4 bits from the previous <code>2^99.0</code>, which is what brings it into multi-day single-GPU territory. Step 39 costs about 7.4e11 times more, because it takes a different route: extending two-word <code>(W16,W17)</code> pinning to 64-bit words with a targeted SAT characteristic search, free A3 choice and bucketed bit-by-bit search gives <code>2^93.01</code> (40 MiB, zero precomputation), verified via a concrete 39-step semi-free-start collision matching the fixed intermediate state.</p>
+<p>The 37- and 38-step gains come from three combined tricks: message-difference structures that end one step earlier; SAT search that fixes early A-word differences to zero and controls conditions at steps 12-17; and fast early-abort filtering on CV[0] at 37 steps plus cache-grouped window-bitmap matching at 38. Co-author Hongbo Yu also co-authored the classic MD5 and SHA-1 collision papers, and the lineage shows (Hacker News, December 27-28).</p>
+<h2>Forty-two steps still separate 38 from 80</h2>
+<p>Standard SHA-512 has 80 steps, so 42 steps of margin remain and Collision Atlas labels the result <code>full: false</code>: the two messages hash differently under the full function. Commenters extrapolating from 5.9e15 and 1.35e16 operations estimate 3-7 days on an RTX 5090 for 37 steps and 7-16 days for 38, with 39 steps measured in hundreds of billions of years; those are community hardware estimates, not paper measurements. The role of AI also needs separating: the public abstract quantifies no AI speedup, and quoted remarks from the paper say the research ideas and methodology came from the authors while AI agents were used mainly for code implementation.</p>
+<h2>When this result does not apply</h2>
+<p>Do not rip SHA-512 out of TLS, Git or package signatures: reduced-round collisions are routine in cryptanalysis and are not a break of the full algorithm, and <code>2^53.58</code> compressions with 7 GiB of memory is nowhere near forging certificates on a laptop. What deserves attention is two narrower cases: nonstandard hashes that truncate or reduce compression rounds, and long-lived archives or firmware signatures that need 10-20+ years of security without an algorithm-migration path; the latter should keep crypto agility, for example by moving to SHA-512/256, which avoids length extension, or to the SHA-3 family. Finally, this script verifies a <em>published</em> message pair rather than searching for a new one. Use it to check claims and teach the mechanism, not as an attack tool.</p>""",
+    "related": [
+        ("Post-quantum SSH keys: the weakest link and a local negative result", "blog/pq-ssh-yubikey-agent-2026/"),
+        ("Redis CI signing-key rotation: an incident replay", "blog/redis-ci-signing-key-rotation-2026/"),
+        ("AirDrop zero-click: a dual DER parser and certificate-chain boundary", "blog/airdrop-zero-click-cve-2026-114015-2026/")
+    ]
+},
 "proxmox-spiceterm-resize-cve-2026-157312-2026": {
     "slug": "proxmox-spiceterm-resize-cve-2026-157312-2026",
     "category": "security",
