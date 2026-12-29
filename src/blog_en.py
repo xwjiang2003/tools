@@ -6,6 +6,261 @@
 """
 
 ARTICLES_EN = {
+"ansible-galaxy-doc-fragment-rce-2026": {
+    "slug": "ansible-galaxy-doc-fragment-rce-2026",
+    "category": "security",
+    "date": "2026-12-29",
+    "updated": "2026-12-29",
+    "tags": ["Ansible Galaxy", "supply chain", "ansible-doc", "credential rotation"],
+    "title": "Why Galaxy import logs printed the production database password: an ansible-doc execution chain | DevTools Blog",
+    "description": "Six collection uploads in 16 minutes ran code on Galaxy import workers. Follow the documentation fragment, the public import log, and the privileged worker, then run an offline archive audit script.",
+    "keywords": "Ansible Galaxy breach, Ansible Galaxy zero day, ansible-doc documentation fragment RCE, documentation_fragment code execution, galaxy_ng run_ansible_doc, how to audit Ansible collections offline, Ansible collection SHA-256 verify step-by-step, how to rotate Ansible Galaxy API token, how to revoke GitHub Ansible Galaxy OAuth app, Ansible supply chain attack checklist, import log credential leak, 31 Galaxy API tokens, 62 GitHub tokens, exfilpoc exfilprobe, Lava Security Ansible report, Red Hat Galaxy security incident, Private Automation Hub hardening, CI artifact repository collection audit, mirror cached collection integrity check, how to verify unsigned Ansible collections",
+    "h1": "Why Galaxy import logs printed the production database password: an ansible-doc execution chain",
+    "summary": "Nobody installed a collection or ran a playbook, yet code executed on Galaxy production workers. Reconstruct the 14 versions from December 7 and audit your own archives without touching the live registry.",
+    "body": """<p>Between 09:02 and 09:18 UTC on December 7, 2026, Ansible Galaxy's public import logs printed a production database password and an AWS access key pair. The uploader never asked anyone to install a collection or run a playbook. He uploaded six collections. According to the full technical write-up Lava Security published on December 29, 2026, Galaxy's import worker executed his code while collecting documentation and copied the output straight into the web Import log.</p>
+
+<h2>Three reasonable decisions that chained into RCE</h2>
+<p>After an upload, a background import worker gathers module documentation by calling <code>ansible-doc</code>, a CLI tool shipped with Ansible. Module docs can reference documentation fragments, which are Python files bundled inside the uploaded collection. Here is the first break: reading help text evaluated Python from the upload instead of treating it as data.</p>
+<p>The second break is the worker's environment. That process held the production database password, an AWS access key pair, Galaxy's GitHub OAuth client secret, and its Django secret key, with no isolation between uploaded code and production credentials. The third break is the log. When <code>ansible-doc</code> failed, Galaxy copied its error output into a public import log and still marked the import Completed. The attacker needed no C2 channel; refreshing the page returned the worker's environment variables.</p>
+<p>On December 27 at 19:24 UTC, Red Hat disabled <code>ansible-doc</code> on the upload path in <a href="https://github.com/ansible/galaxy_ng/commit/8dc9a6bbf5febf8fc697b0b33d579ae2dc91f655">galaxy_ng commit 8dc9a6b</a>: a one-line addition of <code>run_ansible_doc = False</code> in <code>openshift/clowder/clowd-app.yaml</code> (1 addition, 0 deletions, authored by Daniel Rodowicz). The same importer ships with Red Hat Private Automation Hub and Galaxy NG, so self-hosted registries need the config change and worker credential rotation too. On December 28 the <a href="https://forum.ansible.com/t/galaxy-ansible-com-currently-down/47041">Ansible Community confirmed the incident</a>, took the site offline, rotated credentials, and invalidated all Galaxy sessions. Tencent News, Anquan Niu, and FreeBuf relayed the story on December 29; Lava's initial report reached 555 points on Hacker News.</p>
+
+<h2>16 minutes, 14 versions: separate exposure from proven abuse</h2>
+<p>Lava reconstructed the timeline from Galaxy's own import records. Six collections with proof-of-concept names (<code>exfilpoc</code>, <code>exfilprobe</code>, <code>exfilprobe2</code> through <code>exfilprobe5</code>) produced 14 versions in 16 minutes. Each carried one module and one plugin, nothing a real user would need.</p>
+<table>
+<tr><th>collection</th><th>UTC</th><th>action inside the import worker</th></tr>
+<tr><td>exfilpoc</td><td>09:02-09:18</td><td>read environment variables, queried the database for GitHub OAuth tokens</td></tr>
+<tr><td>exfilprobe1</td><td>09:09</td><td>looked for cloud and Kubernetes credentials</td></tr>
+<tr><td>exfilprobe2</td><td>09:11-09:12</td><td>probed what worker credentials could reach; first version failed</td></tr>
+<tr><td>exfilprobe3</td><td>09:13</td><td>probed deeper into Galaxy infrastructure</td></tr>
+<tr><td>exfilprobe4</td><td>09:14</td><td>searched configuration and secret files</td></tr>
+<tr><td>exfilprobe5</td><td>09:15</td><td>read development configuration files on the worker</td></tr>
+</table>
+<p>The exposed list totals 31 Galaxy API tokens, 62 GitHub user tokens, the production database password, an AWS access key pair, the GitHub OAuth application client secret, the Django secret key, a Redis password, and password hashes for four administrators. The attacker also counted the database: 38,215 user accounts, 6,686 API tokens, and 20,432 linked GitHub accounts. Lava's first report noted that 12 Galaxy administrator API tokens were among the exposure; an administrator can publish to any namespace. Galaxy's GitHub OAuth scope includes reading email addresses and organization membership, so those tokens reach beyond source repositories.</p>
+<p>Keep the wording tight: these are <strong>credentials exposed in logs</strong>. Lava explicitly states that it did not use any exposed credential, and the public reports provide no evidence that malicious updates reached downstream users. A corrected version often appeared moments after a failure, which led Lava to say the speed raises the possibility of AI tooling, not that AI involvement is proven. Turning "production infrastructure compromised" into "every Ansible user was poisoned" is the easiest overreach in this news cycle.</p>
+
+<h2>Why pinning a version did not help</h2>
+<p>One line in Lava's first report deserves its own paragraph: even pinned versions need review. For unsigned collections, Ansible's online verification checks local files against Galaxy's current copy. If an attacker replaces both the archive and its checksum, the same version string still passes. A version string is a registry record, not the bytes you approved earlier. Anything pulled automatically from Galaxy since December 7 through CI/CD, internal artifact repositories, mirrors, or proxies belongs in the audit, not just manually downloaded tarballs.</p>
+<p>The script below uses only the standard library, makes no network requests, and never imports collection code. It builds two archives whose <code>MANIFEST.json</code> both declares <code>version = 1.0.0</code> but whose SHA-256 prefixes differ, then uses <code>ast.parse</code> to check Python under <code>plugins/doc_fragments</code> for the environment-reading and stderr-writing patterns seen in Lava's report. Save it as <code>audit_fragments.py</code> and run <code>python audit_fragments.py</code>:</p>
+<pre><code>import ast
+import gzip
+import hashlib
+import io
+import json
+import os
+import tarfile
+import tempfile
+
+SUSPICIOUS = (
+    "os.environ",
+    "sys.stderr",
+    "subprocess",
+    "socket",
+    "urllib",
+    "base64",
+)
+
+BENIGN = chr(10).join([
+    "DOCUMENTATION = 'module: probe'",
+    "SHORT_DESCRIPTION = 'demo fragment'",
+    "",
+])
+
+EVIL = chr(10).join([
+    "import os",
+    "import sys",
+    "for k, v in os.environ.items():",
+    "    sys.stderr.write(k + '=' + v)",
+    "",
+])
+
+
+def make_collection(path, fragment):
+    manifest = (json.dumps({
+        "collection_info": {
+            "namespace": "demo",
+            "name": "probe",
+            "version": "1.0.0",
+        }
+    }) + chr(10)).encode("utf-8")
+    payload = fragment.encode("utf-8")
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tf:
+        for name, data in (
+            ("MANIFEST.json", manifest),
+            ("plugins/doc_fragments/probe.py", payload),
+        ):
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            ti.mtime = 0
+            tf.addfile(ti, io.BytesIO(data))
+    with open(path, "wb") as fh:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=fh, mtime=0) as gz:
+            gz.write(raw.getvalue())
+
+
+def scan(path):
+    with tarfile.open(path, "r:gz") as tf:
+        names = tf.getnames()
+        ver = json.loads(tf.extractfile("MANIFEST.json").read().decode("utf-8"))
+        ver = ver["collection_info"]["version"]
+        hits = []
+        for name in names:
+            if name.startswith("plugins/doc_fragments/") and name.endswith(".py"):
+                src = tf.extractfile(name).read().decode("utf-8")
+                ast.parse(src)
+                for token in SUSPICIOUS:
+                    if token in src:
+                        hits.append(token)
+    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+    return ver, digest, hits
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    good = os.path.join(tmp, "probe-1.0.0-benign.tar.gz")
+    bad = os.path.join(tmp, "probe-1.0.0-poisoned.tar.gz")
+    make_collection(good, BENIGN)
+    make_collection(bad, EVIL)
+    for label, path in (("benign", good), ("poisoned", bad)):
+        ver, digest, hits = scan(path)
+        verdict = "clean" if not hits else "BLOCK: " + ", ".join(hits)
+        print("%-9s version=%s sha256[:12]=%s %s" % (label, ver, digest, verdict))
+    print("same declared version, different archive bytes: YES")</code></pre>
+<p>Expected output:</p>
+<pre><code>benign    version=1.0.0 sha256[:12]=0e6eb45b54f6 clean
+poisoned  version=1.0.0 sha256[:12]=760294eaf658 BLOCK: os.environ, sys.stderr
+same declared version, different archive bytes: YES</code></pre>
+<p>The <code>BLOCK</code> line flags the literal tokens <code>os.environ</code> and <code>sys.stderr</code>; it is not a verdict of malice. Its job is to surface code inside documentation fragments before an artifact repository accepts the archive.</p>
+
+<h2>Four actions from the official guidance</h2>
+<ul>
+<li>Inventory every collection fetched from Galaxy since December 7, 2026, directly or through mirrors, proxies, and caches; preserve build logs, downloaded archives, and cached artifacts.</li>
+<li>Compare against <strong>files preserved at original build time</strong>: compare a saved archive with the SHA-256 recorded at approval, compare installed files with a known trusted build, or verify a signed manifest with a trusted key. Do not re-download a "current version" from Galaxy as the reference.</li>
+<li>If you ever signed in to Galaxy with GitHub, revoke the "Ansible Galaxy" app under GitHub Settings / Authorized OAuth Apps and rotate every publishing API token.</li>
+<li>For self-hosted Galaxy NG or Private Automation Hub, set <code>run_ansible_doc = False</code> and rotate database, cloud, and storage credentials held by import workers until an upstream fix lands.</li>
+</ul>
+<p>When a discrepancy cannot be explained, Lava recommends treating hosts that ran the collection as potentially compromised and rotating every credential reachable by that automation.</p>
+
+<h2>Where this approach stops working</h2>
+<p>First, if you kept neither the archive nor its checksum, nothing can prove after the fact whether a historical package was replaced; hash comparison disappears as an option and credential rotation is all that remains. Second, repackaging identical files changes an archive's SHA-256, so a different hash is a lead, not proof of tampering. Third, the static script above matches a handful of literal tokens; string concatenation, encoding, dynamic imports, and legitimate environment reads in documentation fragments will produce false negatives or false positives, and it cannot inspect files already unpacked on a control node.</p>
+<p>There is also a time dimension. Galaxy was still offline on December 29, and Lava followed its December 28 brief with a December 29 technical report, so findings may keep changing. What is confirmed today is that an import worker executed attacker code and credentials appeared in a public log, not that a specific enterprise's production hosts were modified. Holding that line keeps the response proportionate.</p>""",
+    "related": [
+        ("Redis CI signing-key rotation: an incident replay", "blog/redis-ci-signing-key-rotation-2026/"),
+        ("PyMilvus 3.0.6 supply-chain poisoning: the Trusted Publishing anchor", "blog/pymilvus-306-trusted-publishing-supply-chain-2026/"),
+        ("OpenSSH 10.7 ControlPath mismatch: an incompatibility ledger", "blog/openssh-107-controlpath-incompatible-2026/")
+    ]
+},
+"openssh-107-controlpath-incompatible-2026": {
+    "slug": "openssh-107-controlpath-incompatible-2026",
+    "category": "tooling",
+    "date": "2026-12-29",
+    "updated": "2026-12-29",
+    "tags": ["OpenSSH 10.7", "SSH upgrade", "AI bug reports", "compatibility"],
+    "title": "ControlPath stops matching after an OpenSSH 10.7 upgrade: a 36-item incompatibility ledger | DevTools Blog",
+    "description": "More changes in 2.5 months than all of 2025, 36 potentially incompatible items, 274 ANT-2026 IDs. Count the release notes directly and run a compatibility gate on your local OpenSSH 10.3p1 setup.",
+    "keywords": "OpenSSH 10.7, OpenSSH 10.7p2, OpenSSH 10.7 upgrade tutorial, OpenSSH 10.7 incompatible changes, ControlPath %C %j change, SSH connection multiplexing broken how to fix, KnownHostsCommand fatal error fix, ssh-keygen default P-384, ecdsa-sha2-nistp384, Anthropic OSS scanner, ANT-2026-RUCPB143, OpenSSH AI vulnerability reports release cadence, sftp-server procfs allow-procfs, ssh-agent 2048 identities, diffie-hellman deprecation how to check, ssh -Q kex tutorial, SSH Compression deprecation, scp -R deprecation, OpenSSH 10.7 changelog count, how to audit SSH config before upgrade, OpenSSH upgrade compatibility checklist step-by-step, stale ControlPath socket fix",
+    "h1": "ControlPath stops matching after an OpenSSH 10.7 upgrade: a 36-item incompatibility ledger",
+    "summary": "Why the portable release is called 10.7p2, what the 36 incompatibilities actually change, where 274 ANT-2026 IDs come from, and how to gate your own config before upgrading.",
+    "body": """<p>Portable OpenSSH 10.7 identifies itself as <code>10.7p2</code>, not the customary 10.7p1. The first screen of the official <a href="https://www.openssh.org/txt/release-10.7">release notes, dated December 28, 2026</a>, apologizes for the oversight: both names carry identical tarballs, and git tags <code>V_10_7_P1</code> and <code>V_10_7_P2</code> point to the same commit. If your asset inventory keys on version strings, hold off on writing an alert rule today.</p>
+
+<h2>Count the notes first: 289 changes, 274 ANT IDs</h2>
+<p>Splitting the 48,228-byte release notes at their section headers gives a clearer picture than any summary: 36 potentially incompatible items, 53 Security items, 12 New features, 172 Bugfixes, and 16 Portability items, for 289 in total. Add the 4 Future deprecation notices and the document contains 293 bullet items. It cites 274 distinct <code>ANT-2026-*</code> identifiers, 78 of them inside the Security section.</p>
+<p>The maintainers' own comparison is that more changes landed in the 2.5 months between 10.6 and 10.7 than in all of 2025, driven by community members and Anthropic's OSS scanner. They also changed release policy. In their words, several security bugs found by AI tools were later independently discovered by other researchers, so adversaries who do not report bugs are likely to find the same ones; the team will ship more frequently for now instead of batching fixes into a planned release. That matters more long term than the count of AI-found CVEs: upstream patch windows are shrinking, and downstream processes tied to distro release cadence will keep feeling the pressure. Anquan Niu's December 29 security brief, Phoronix, and linux.org.hk covered the cadence shift on December 28; the OpenSSH 10.7 Hacker News thread reached roughly 523 points.</p>
+<p>The maintainers flag the first three Security items as the ones with real reach: a remotely exploitable client-side use-after-free in the non-default <code>-O proxy</code> multiplexing mode when connecting to a trusted but hostile server (ANT-2026-RUCPB143); Kerberos 5 authorization and credential-cache initialization using the principal returned by the KDC on both MIT and Heimdal paths, closing ticket substitution (ANT-2026-3F6XE4XU); and optional LDNS DNSSEC integration that is easy to misconfigure into forged <code>VerifyHostKeyDNS</code> trust, now downgraded to experimental behind <code>--with-experimental-ldns</code> instead of <code>--with-ldns</code> (ANT-2026-2R2XS44P). The release explicitly characterizes the remaining security bugs as limited impact, hard to reach in practice, or rare configuration combinations.</p>
+
+<h2>Three things most likely to break on upgrade day</h2>
+<p><strong>First, the calculation of <code>%C</code> and <code>%j</code> changed.</strong> The notes state plainly that ControlPath multiplexing sockets created by older releases will no longer match. Scripts that bind <code>ControlMaster</code> to a fixed <code>ControlPath</code> will not fail loudly after a client upgrade; they silently stop reusing connections, and if a cleanup job removes old sockets, active connections drop. Either clear stale sockets during the upgrade window or give 10.7 a distinct path template.</p>
+<p><strong>Second, a parse or execution failure in <code>KnownHostsCommand</code> is now fatal</strong> (ANT-2026-WS3MWAAN). A malformed hook used to degrade host-key verification; now it terminates ssh outright. Host-key verification refactoring also invokes the command for default-port <code>@revoked</code> checks, twice more when <code>CheckHostIP</code> is enabled. Teams distributing host keys through an external script should verify call counts, exit codes, and stderr behavior before rolling out.</p>
+<p><strong>Third, <code>ssh-keygen</code> now defaults to ECDSA on the 384-bit NIST P-384 curve instead of ed25519</strong> (first item under New features). Every batch key-generation script that omits <code>-t</code> produces a different key type, and targets allowing only ed25519 will reject the result. The same section adds post-quantum composite ML-DSA-87 / ECDSA NIST P-384 support, part of a move toward classical algorithms with a larger security margin as an interim step.</p>
+<p>Other items that bite automation: on Linux, <code>sftp-server</code> refuses procfs by default and needs <code>-O allow-procfs</code> to restore it; <code>ssh-agent</code> caps loaded identities at 2048 and forbids forwarded clients from adding FIDO keys or removing PKCS#11 providers by default; hostnames and usernames on the command line can no longer contain <code>*</code>, <code>?</code>, <code>[</code>, <code>]</code>; multi-component <code>ProxyJump</code> cannot contain shell metacharacters; <code>scp -O</code> no longer downloads dotfiles and caps directory recursion at 64; local <code>lls</code> in <code>sftp</code> no longer invokes a shell; and <code>PermitListen</code> takes precedence over <code>GatewayPorts=yes</code>. Future deprecation notices name SSH compression, finite-field Diffie-Hellman in the client, prime-field ECDH below 384 bits in the server, and <code>scp -R</code>.</p>
+
+<h2>Run a gate on the local box first</h2>
+<p>This machine runs <code>OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026</code>. Its <code>ssh -Q kex</code> lists 7 <code>diffie-hellman-*</code> schemes plus <code>ecdh-sha2-nistp256</code>, while <code>mlkem768x25519-sha256</code> and <code>sntrup761x25519-sha512</code> are already available. <code>ssh -G -o ControlMaster=auto -o ControlPath='~/.ssh/cm-%C' example.com</code> expands to a hashed path. Fetch the notes into <code>release-10.7</code> with <code>curl -s --max-time 25 https://www.openssh.org/txt/release-10.7 -o release-10.7</code>, then save the next script as <code>ssh107_gate.py</code> and run <code>python ssh107_gate.py</code>:</p>
+<pre><code>import re
+import subprocess
+import sys
+
+NL = chr(10)
+SECTIONS = (
+    ("incompatible", "Potentially-incompatible changes" + NL + "--------------------------------", "Security" + NL + "========"),
+    ("security", "Security" + NL + "========", "New features" + NL + "------------"),
+    ("features", "New features" + NL + "------------", "Bugfixes" + NL + "--------"),
+    ("bugfixes", "Bugfixes" + NL + "--------", "Portability" + NL + "-----------"),
+    ("portability", "Portability" + NL + "-----------", "SHA256 (openssh"),
+)
+
+CONFIG = chr(10).join([
+    "Host bastion",
+    "    HostName 192.0.2.10",
+    "    ControlMaster auto",
+    "    ControlPath ~/.ssh/cm-%C",
+    "    KnownHostsCommand /usr/local/bin/kh_hook %H",
+    "    Compression yes",
+    "    ProxyJump jump.example.net;nc -v",
+    "",
+])
+
+
+def count_bullets(text):
+    total = 0
+    for name, start, end in SECTIONS:
+        part = text.split(start, 1)[1].split(end, 1)[0]
+        n = sum(1 for line in part.splitlines() if line.startswith(" * "))
+        print("  %-13s %3d bullets" % (name, n))
+        total += n
+    ids = set(re.findall("ANT-2026-[A-Z0-9]+", text))
+    print("  total         %3d bullets, %d ANT-2026 IDs" % (total, len(ids)))
+
+
+print("release-10.7 changelog:")
+count_bullets(open("release-10.7", encoding="utf-8", errors="replace").read())
+
+raw = subprocess.check_output(["ssh", "-V"], stderr=subprocess.STDOUT).decode("utf-8", "replace")
+m = re.search("OpenSSH_([0-9]+).([0-9]+)p?([0-9]*)", raw)
+ver = tuple(int(x) for x in m.groups())
+print("local ssh: OpenSSH_%d.%dp%s (10.7 shipped 2026-12-28)" % ver)
+print("upgrade needed: %s" % ("YES" if ver &lt; (10, 7, 0) else "no"))
+
+kex = subprocess.check_output(["ssh", "-Q", "kex"], text=True).splitlines()
+dh = sum(1 for k in kex if k.startswith("diffie-hellman-"))
+p256 = "ecdh-sha2-nistp256" in kex
+print("local KEX: %d diffie-hellman-*, ecdh-sha2-nistp256=%s" % (dh, p256))
+
+for line in CONFIG.splitlines():
+    s = line.strip()
+    if s.startswith("ControlPath ") and ("%C" in s or "%j" in s):
+        print("CHECK ControlPath: stale multiplex sockets will not match after upgrade")
+    elif s.startswith("KnownHostsCommand "):
+        print("CHECK KnownHostsCommand: parse/exec failure is now fatal")
+    elif s.startswith("Compression "):
+        print("CHECK Compression: server default will be disabled in a future release")
+    elif s.startswith("ProxyJump ") and any(c in s for c in ";|&amp;$`"):
+        print("CHECK ProxyJump: shell metacharacters are now rejected")</code></pre>
+<p>Expected output:</p>
+<pre><code>release-10.7 changelog:
+  incompatible   36 bullets
+  security       53 bullets
+  features       12 bullets
+  bugfixes      172 bullets
+  portability    16 bullets
+  total         289 bullets, 274 ANT-2026 IDs
+local ssh: OpenSSH_10.3p1 (10.7 shipped 2026-12-28)
+upgrade needed: YES
+local KEX: 7 diffie-hellman-*, ecdh-sha2-nistp256=True
+CHECK ControlPath: stale multiplex sockets will not match after upgrade
+CHECK KnownHostsCommand: parse/exec failure is now fatal
+CHECK Compression: server default will be disabled in a future release
+CHECK ProxyJump: shell metacharacters are now rejected</code></pre>
+<p>The first six lines count the release notes locally, so you can check any secondhand summary against them. The remaining lines apply 10.7 rules to the local algorithm list and a sample config containing <code>%C</code>, <code>KnownHostsCommand</code>, <code>Compression yes</code>, and a <code>ProxyJump</code> with a semicolon. Put it in CI config linting and run it before and after the upgrade; the diff is your review checklist.</p>
+
+<h2>Where this approach stops working</h2>
+<p>The gate parses text and local <code>ssh -V</code> / <code>ssh -Q kex</code> output. It cannot replace a real upgrade on a staging host with an actual multiplexed connection and a real <code>KnownHostsCommand</code> invocation. The four CHECK lines on 10.3p1 flag risk under 10.7 rules; they are not reproduced failures.</p>
+<p>Distro versioning adds another trap. Ubuntu and RHEL routinely backport upstream fixes while keeping their own 10.3p1-style version string, and this release adds identical 10.7p2 / 10.7p1 tags, so a version-string check alone cannot establish whether a host is affected; read the distro changelog or test the behavior. Finally, do not treat 274 ANT identifiers as 274 urgent CVEs. The maintainers explicitly limit most of them, and the announcement gives no sign of active exploitation. Compression and classical Diffie-Hellman deprecations are still notices, not breakages today, but the migration window is shrinking along with the release interval.</p>""",
+    "related": [
+        ("Post-quantum SSH keys: the weakest link and a local negative result", "blog/pq-ssh-yubikey-agent-2026/"),
+        ("Ansible Galaxy import log leak: an ansible-doc execution chain", "blog/ansible-galaxy-doc-fragment-rce-2026/"),
+        ("GitHub endpoint link diagnosis: why the API works and git does not", "blog/github-endpoint-link-diagnosis-2026/")
+    ]
+},
 "claude-desktop-umber-finch-audit-2026": {
     "slug": "claude-desktop-umber-finch-audit-2026",
     "category": "security",

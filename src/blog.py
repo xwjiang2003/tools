@@ -50,6 +50,261 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+    "slug": "ansible-galaxy-doc-fragment-rce-2026",
+    "category": "security",
+    "date": "2026-12-29",
+    "updated": "2026-12-29",
+    "tags": ["Ansible Galaxy", "供应链安全", "ansible-doc", "凭据轮换"],
+    "title": "Ansible Galaxy 的导入日志为什么出现生产数据库密码：文档片段执行链复盘 | DevTools 博客",
+    "description": "12 月 7 日 16 分钟内上传六个 collection 就打穿 Galaxy worker。拆开 ansible-doc 文档片段执行、公开导入日志与高权限 worker 三处串联，附离线归档审计脚本与自查清单。",
+    "keywords": "Ansible Galaxy 入侵, Ansible Galaxy 零日漏洞, Ansible Galaxy 12月7日 攻击, ansible-doc 文档片段 RCE, documentation_fragment 任意代码执行, galaxy_ng run_ansible_doc, Ansible collection 校验 如何自查, Ansible Galaxy 下载包 完整性校验 教程, 如何轮换 Ansible Galaxy API token, 如何撤销 GitHub Ansible Galaxy OAuth 应用, Ansible 供应链攻击 实操, import log 凭据泄露, 31 个 Galaxy API token, 62 个 GitHub token, exfilpoc exfilprobe, Lava Security Ansible 报告, Red Hat Galaxy 安全事件, Private Automation Hub 加固, how to audit Ansible collections offline, Ansible collection SHA-256 verify step-by-step, 镜像缓存 collection 排查清单, CI/CD 制品库 供应链自查",
+    "h1": "Ansible Galaxy 的导入日志为什么出现生产数据库密码：文档片段执行链复盘",
+    "summary": "没有安装、没有跑 playbook，仅上传 collection 就在 Galaxy 生产 worker 上执行了代码。复盘 12 月 7 日 14 个版本的来源数字，给出不依赖现网数据的归档校验与 doc_fragments 静态审计脚本。",
+    "body": """<p>12 月 7 日 09:02 到 09:18 UTC，Ansible Galaxy 的公开导入日志里打印出了生产数据库密码和 AWS 访问密钥。上传者没有让任何人安装 collection，也没有执行 playbook；他只是上传了六个 collection。据 Lava Security 2026 年 12 月 29 日发布的完整技术复盘，Galaxy 的导入 worker 在读取文档时替他执行了代码，并把输出原样写进了网页上的 Import log。</p>
+
+<h2>三处各自「合理」的设计，连起来就是 RCE</h2>
+<p>上传 collection 后，Galaxy 会起一个后台 import worker 收集模块文档，做法是调用随 Ansible 一起分发的 <code>ansible-doc</code>。模块文档可以引用 documentation fragment，而 fragment 是上传包自带的 Python 文件。问题出在这里：读取帮助文本的过程求值了上传包里的 Python，而不是把它当纯文本解析。这是第一处。</p>
+<p>第二处是这个 worker 的环境。它同时持有 Galaxy 生产数据库口令、AWS 访问密钥对、Galaxy 的 GitHub OAuth client secret 与 Django secret key，上传来的代码与生产凭据之间没有任何隔离。第三处是日志：当 <code>ansible-doc</code> 失败时，Galaxy 把错误输出复制进公开的导入日志，还把这次导入标记为 Completed。攻击者因此不需要外连 C2，刷新网页就能读到 worker 的环境变量。</p>
+<p>Red Hat 在 12 月 27 日 19:24 UTC 通过 <a href="https://github.com/ansible/galaxy_ng/commit/8dc9a6bbf5febf8fc697b0b33d579ae2dc91f655">galaxy_ng 提交 8dc9a6b</a> 关掉了上传路径上的 <code>ansible-doc</code>：只改一行，在 <code>openshift/clowder/clowd-app.yaml</code> 里加 <code>run_ansible_doc = False</code>（1 addition、0 deletions，作者 Daniel Rodowicz）。同一 importer 也随 Red Hat Private Automation Hub 与 Galaxy NG 分发，自托管实例需要自己改配置并轮换 worker 凭据。12 月 28 日 <a href="https://forum.ansible.com/t/galaxy-ansible-com-currently-down/47041">Ansible 社区公告</a>确认了安全事件，已下线站点、轮换凭据并失效全部 Galaxy 会话。腾讯新闻、安全牛与 FreeBuf 在 12 月 29 日转述了这一事件；Hacker News 上 Lava 的首篇报告拿到 555 分。</p>
+
+<h2>16 分钟、14 个版本：数字要分清「暴露」与「已滥用」</h2>
+<p>Lava 按 Galaxy 自己的导入记录还原了时间线：六个名字像 PoC 的 collection（<code>exfilpoc</code>、<code>exfilprobe</code>、<code>exfilprobe2</code> 到 <code>exfilprobe5</code>）在 16 分钟内上传了 14 个版本，每个只带一个模块和一个插件，没有任何真实用户会需要的功能。</p>
+<table>
+<tr><th>collection</th><th>UTC 时间</th><th>导入 worker 上做的事</th></tr>
+<tr><td>exfilpoc</td><td>09:02–09:18</td><td>读环境变量，连数据库查询用户 GitHub OAuth token</td></tr>
+<tr><td>exfilprobe1</td><td>09:09</td><td>找云与 Kubernetes 凭据</td></tr>
+<tr><td>exfilprobe2</td><td>09:11–09:12</td><td>试探 worker 凭据权限边界，首个版本失败</td></tr>
+<tr><td>exfilprobe3</td><td>09:13</td><td>继续向 Galaxy 基础设施内部探测</td></tr>
+<tr><td>exfilprobe4</td><td>09:14</td><td>搜索配置与密钥文件</td></tr>
+<tr><td>exfilprobe5</td><td>09:15</td><td>读取 worker 上的开发配置文件</td></tr>
+</table>
+<p>日志暴露的清单是：31 个 Galaxy API token、62 个 GitHub 用户 token、生产数据库口令、一组 AWS 访问密钥、GitHub OAuth 应用 client secret、Django secret key、Redis 口令，以及四名管理员的密码哈希。攻击者还在数据库里数了家底：38,215 个用户账号、6,686 个 API token、20,432 个已关联 GitHub 的账号。Lava 首篇报告提到其中含 12 名 Galaxy 管理员的 API token；管理员可以向任意 namespace 发布。Galaxy 向 GitHub 申请的权限包括读取邮箱与组织成员关系，所以那些 GitHub token 的落点不止代码仓库。</p>
+<p>但措辞必须钉死：这些是<strong>日志里暴露的凭据</strong>，Lava 明确写明「我们没有使用任何暴露的凭据」，公开报告也没有给出恶意更新已下发到下游用户的证据。失败后几乎立刻跟一个修正版确实让人怀疑有 AI 工具参与，Lava 用的词是 raises the possibility，不是已证实。把「生产基础设施失陷」直接写成「全网 Ansible 被投毒」，是这轮传播里最容易出现的过度推断。</p>
+
+<h2>为什么锁定版本号也挡不住</h2>
+<p>Lava 的第一篇报告里有一句话值得单独拎出来：即使锁了版本也得复核。对未签名 collection，Ansible 的在线校验是把本地文件与 Galaxy 自己当前保存的副本比对；如果攻击者替换了归档和校验值，同一个版本号照样能通过。换句话说，版本字符串是注册表上的一条记录，不是你当初审核过的那串字节。12 月 7 日以来经 CI/CD 流水线、内部制品库、第三方镜像或代理自动拉取的包，都在排查范围内，不能只看人工下载目录。</p>
+<p>下面这个脚本不联网、不导入任何 collection 代码，用标准库把两个归档造出来：它们的 <code>MANIFEST.json</code> 都声明 <code>version = 1.0.0</code>，但归档 SHA-256 前 12 位不同；同时用 <code>ast.parse</code> 静态检查 <code>plugins/doc_fragments</code> 下的 Python 是否出现环境变量读取与 stderr 输出这类 Lava 报告中的特征。先保存为 <code>audit_fragments.py</code> 再运行 <code>python audit_fragments.py</code>：</p>
+<pre><code>import ast
+import gzip
+import hashlib
+import io
+import json
+import os
+import tarfile
+import tempfile
+
+SUSPICIOUS = (
+    "os.environ",
+    "sys.stderr",
+    "subprocess",
+    "socket",
+    "urllib",
+    "base64",
+)
+
+BENIGN = chr(10).join([
+    "DOCUMENTATION = 'module: probe'",
+    "SHORT_DESCRIPTION = 'demo fragment'",
+    "",
+])
+
+EVIL = chr(10).join([
+    "import os",
+    "import sys",
+    "for k, v in os.environ.items():",
+    "    sys.stderr.write(k + '=' + v)",
+    "",
+])
+
+
+def make_collection(path, fragment):
+    manifest = (json.dumps({
+        "collection_info": {
+            "namespace": "demo",
+            "name": "probe",
+            "version": "1.0.0",
+        }
+    }) + chr(10)).encode("utf-8")
+    payload = fragment.encode("utf-8")
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tf:
+        for name, data in (
+            ("MANIFEST.json", manifest),
+            ("plugins/doc_fragments/probe.py", payload),
+        ):
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            ti.mtime = 0
+            tf.addfile(ti, io.BytesIO(data))
+    with open(path, "wb") as fh:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=fh, mtime=0) as gz:
+            gz.write(raw.getvalue())
+
+
+def scan(path):
+    with tarfile.open(path, "r:gz") as tf:
+        names = tf.getnames()
+        ver = json.loads(tf.extractfile("MANIFEST.json").read().decode("utf-8"))
+        ver = ver["collection_info"]["version"]
+        hits = []
+        for name in names:
+            if name.startswith("plugins/doc_fragments/") and name.endswith(".py"):
+                src = tf.extractfile(name).read().decode("utf-8")
+                ast.parse(src)
+                for token in SUSPICIOUS:
+                    if token in src:
+                        hits.append(token)
+    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+    return ver, digest, hits
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    good = os.path.join(tmp, "probe-1.0.0-benign.tar.gz")
+    bad = os.path.join(tmp, "probe-1.0.0-poisoned.tar.gz")
+    make_collection(good, BENIGN)
+    make_collection(bad, EVIL)
+    for label, path in (("benign", good), ("poisoned", bad)):
+        ver, digest, hits = scan(path)
+        verdict = "clean" if not hits else "BLOCK: " + ", ".join(hits)
+        print("%-9s version=%s sha256[:12]=%s %s" % (label, ver, digest, verdict))
+    print("same declared version, different archive bytes: YES")</code></pre>
+<p>预期输出：</p>
+<pre><code>benign    version=1.0.0 sha256[:12]=0e6eb45b54f6 clean
+poisoned  version=1.0.0 sha256[:12]=760294eaf658 BLOCK: os.environ, sys.stderr
+same declared version, different archive bytes: YES</code></pre>
+<p>注意第二行 <code>BLOCK</code> 拦的是 <code>os.environ</code> 和 <code>sys.stderr</code> 这两个字面特征，不是「证明这个包是恶意的」。它的价值是让你在导入到内网制品库之前，先看出 doc_fragments 里藏着不属于文档的代码。</p>
+
+<h2>按官方口径做四件事</h2>
+<ul>
+<li>盘点 2026-12-07 起从 Galaxy 直接或经镜像、缓存获取的 collection，保留当时的构建日志、下载归档与缓存制品。</li>
+<li>拿<strong>原始构建时保存的文件</strong>比对：有归档就比批准发布时记录的 SHA-256；只留了安装后文件的，和上一次可信构建的副本逐文件比；带签名的用可信签名密钥验 manifest。不要从仍在线的 Galaxy 重新拉一份「当前版本」来比。</li>
+<li>只要曾用 GitHub 登录过 Galaxy，就去 GitHub Settings 的 Authorized OAuth Apps 撤销「Ansible Galaxy」，并轮换所有用于发布的 Galaxy API token。</li>
+<li>自托管 Galaxy NG 或 Private Automation Hub 设 <code>run_ansible_doc = False</code>，轮换 import worker 持有的数据库、云与存储凭据，直到上游给出正式修复。</li>
+</ul>
+<p>差异无法解释时，Lava 的建议是把运行过该 collection 的主机按潜在失陷处置，并轮换自动化流程能触达的全部凭据。</p>
+
+<h2>什么情况下这招不管用</h2>
+<p>第一，如果当初既没留归档也没记校验值，事后没有任何办法证明历史包有没有被替换，哈希比对这一步直接失效，只能走凭据轮换。第二，重新打包同样的文件会改变归档 SHA-256，哈希不同不等于投毒，它是调查起点而不是定罪依据。第三，上面的静态脚本只匹配几个字面 token，遇到字符串拼接、编码、动态 import，或者本来就合法读取环境变量的文档片段，会漏报或误报；它也扫不到已经解压安装到控制节点上的文件。</p>
+<p>还有一层时间性：Galaxy 到 12 月 29 日仍离线，Lava 在 12 月 28 日的简报之后又补发了 12 月 29 日的完整细节，取证结论可能继续更新。今天能确认的是「导入 worker 被执行且凭据出现在公开日志」，不是「某一家企业的生产环境已被改」。守住这条线，排查才不会跑偏。</p>""",
+    "related": [
+        ("Redis CI 签名密钥轮换：事件复盘与脚本节奏", "blog/redis-ci-signing-key-rotation-2026/"),
+        ("PyMilvus 3.0.6 供应链投毒：Trusted Publishing 的信任锚", "blog/pymilvus-306-trusted-publishing-supply-chain-2026/"),
+        ("OpenSSH 10.7 升级后复用连接对不上：不兼容变更自查", "blog/openssh-107-controlpath-incompatible-2026/")
+    ]
+},
+{
+    "slug": "openssh-107-controlpath-incompatible-2026",
+    "category": "tooling",
+    "date": "2026-12-29",
+    "updated": "2026-12-29",
+    "tags": ["OpenSSH 10.7", "SSH 升级", "AI 漏洞报告", "兼容性"],
+    "title": "升级 OpenSSH 10.7 后复用连接突然对不上：36 条不兼容变更自查账本 | DevTools 博客",
+    "description": "2.5 个月提交量超过 2025 全年，36 条潜在不兼容、274 个 ANT-2026 编号。逐节计数发布说明，在本机 10.3p1 上跑出兼容性闸门，拆出 %C/%j、KnownHostsCommand 与 P-384 默认密钥三处最易断的自动化。",
+    "keywords": "OpenSSH 10.7, OpenSSH 10.7p2, OpenSSH 10.7 升级教程, OpenSSH 10.7 不兼容变更, ControlPath %C %j 变化, SSH 复用连接 失效 如何修复, KnownHostsCommand fatal 报错 修复, ssh-keygen 默认 P-384, ecdsa-sha2-nistp384, Anthropic OSS scanner, ANT-2026-RUCPB143, OpenSSH AI 漏洞报告 发版节奏, sftp-server procfs allow-procfs, ssh-agent 2048 identities, diffie-hellman 弃用 如何自查, ssh -Q kex 检查教程, Compression 弃用 替代方案, scp -R 弃用, OpenSSH 10.7 changelog 统计, how to audit SSH config before upgrade, OpenSSH upgrade compatibility checklist step-by-step, 如何解决 ControlPath socket 不匹配",
+    "h1": "升级 OpenSSH 10.7 后复用连接突然对不上：36 条不兼容变更自查账本",
+    "summary": "便携版为什么叫 10.7p2、36 条潜在不兼容具体动了哪些开关、274 个 ANT-2026 编号从哪来，以及升级前用一条脚本把本机配置和算法清单先过一遍。",
+    "body": """<p>OpenSSH 10.7 的便携版对外报的是 <code>10.7p2</code>，不是惯例里的 10.7p1。官方 <a href="https://www.openssh.org/txt/release-10.7">2026-12-28 发布说明</a>第一屏就为这个疏忽道了歉：两个名字下是内容相同的 tarball，git 标签 <code>V_10_7_P1</code> 和 <code>V_10_7_P2</code> 指向同一个提交。如果你用版本字符串做资产台账，今天先别急着写告警规则。</p>
+
+<h2>先数数字：289 条变更，274 个 ANT 编号</h2>
+<p>把发布说明（48,228 字节）按分节标题切开来数，结果比任何转述都清楚：潜在不兼容 36 条、Security 53 条、New features 12 条、Bugfixes 172 条、Portability 16 条，合计 289 条；再加 Future deprecation 的 4 条预告，全文共 293 条以 <code> * </code> 开头的条目。全文出现 274 个互不相同的 <code>ANT-2026-*</code> 编号，其中 Security 分节独占 78 个。</p>
+<p>官方给出的对比是：10.6 到 10.7 这 2.5 个月里提交的变更，比 2025 年全年还多，来源包括社区成员与 Anthropic 的 OSS scanner。团队还改了发版策略，原话是已经出现多起「AI 工具先发现的 security bug，随后被另一位研究者独立发现」的案例，所以不向项目报告的人很可能也能找到同一个洞，于是暂时改为更频繁发版、而不是攒到下一个计划版本。这比「AI 找到了多少个 CVE」更有长期价值：它意味着上游补丁窗口变短，下游基于固定发行版节奏的补丁流程会持续承压。安全牛 12 月 29 日的安全简报、Phoronix 与 linux.org.hk 12 月 28 日的转述都点到了这次节奏变化；Hacker News 上 OpenSSH 10.7 帖拿到约 523 分。</p>
+<p>Security 分节前三条是官方自己划出的重点：非默认 <code>-O proxy</code> 多路复用模式下连到「可信但恶意」服务器时的客户端 UAF（ANT-2026-RUCPB143）；Kerberos 5 在 MIT/Heimdal 两条路径上按 KDC 返回的 principal 校验与初始化凭据缓存、防票据替换（ANT-2026-3F6XE4XU）；可选 LDNS DNSSEC 集成容易被误配到可伪造 <code>VerifyHostKeyDNS</code> 信任，因此降级为实验特性，编译参数从 <code>--with-ldns</code> 改为 <code>--with-experimental-ldns</code>（ANT-2026-2R2XS44P）。其余条目官方明确写了影响有限、难以触达或组合条件罕见。</p>
+
+<h2>升级当天最容易断的三处</h2>
+<p><strong>一是 <code>%C</code> 和 <code>%j</code> 的计算方式变了。</strong>发布说明写得很直白：旧版本创建的 ControlPath 复用 socket 将不再匹配。自动化里凡是把 <code>ControlMaster</code> 长连接和固定 <code>ControlPath</code> 绑在一起的脚本，升级客户端后不会报错，只是静默退化成每次重新握手；如果脚本还清理旧 socket，旧连接会直接断开。升级窗口里要么先清掉控制目录下的旧 socket，要么给 10.7 换一套新的路径模板。</p>
+<p><strong>二是 <code>KnownHostsCommand</code> 解析或执行失败现在致命</strong>（ANT-2026-WS3MWAAN）。以前一个写歪的钩子最多让校验走不通，现在会直接终止 ssh；同时 host-key 校验重构后，默认端口的 <code>@revoked</code> 检查会额外调用它，开启 <code>CheckHostIP</code> 时还要再多两次。用外部脚本做主机密钥分发的团队，升级前先确认钩子在 10.7 的调用次数、退出码和 stderr 行为。</p>
+<p><strong>三是 <code>ssh-keygen</code> 的默认密钥类型从 ed25519 改成了 NIST P-384 的 ECDSA</strong>（New features 第一条）。所有没显式写 <code>-t</code> 的批量建钥脚本，产物都会变；目标端如果只放行 ed25519，新 key 会直接被拒。同一分节还加入了后量子复合 ML-DSA-87 / ECDSA NIST P-384 支持，方向是先在经典算法里挑安全余量更大的过渡方案。</p>
+<p>其余会咬到自动化的条目还包括：Linux 上 <code>sftp-server</code> 默认拒绝打开 procfs（要恢复得加 <code>-O allow-procfs</code>）；<code>ssh-agent</code> 身份上限 2048，转发 agent 默认禁止加 FIDO 密钥或删 PKCS#11 provider；命令行上的主机名与用户名不许含 <code>*</code>、<code>?</code>、<code>[</code>、<code>]</code>；多段 <code>ProxyJump</code> 不许含 shell 元字符；<code>scp -O</code> 不再下载点文件且目录递归封顶 64 层；<code>sftp</code> 的本地 <code>lls</code> 不再过 shell；<code>PermitListen</code> 的优先级高过 <code>GatewayPorts=yes</code>。未来弃用通知则点名了 SSH 压缩、客户端有限域 DH、服务端小于 384 位的素数域 ECDH，以及 <code>scp -R</code>。</p>
+
+<h2>本机先跑一遍闸门</h2>
+<p>这台机器是 <code>OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026</code>。<code>ssh -Q kex</code> 里数得出 7 条 <code>diffie-hellman-*</code>，<code>ecdh-sha2-nistp256</code> 也在，而 <code>mlkem768x25519-sha256</code> 和 <code>sntrup761x25519-sha512</code> 已经可用；<code>ssh -G -o ControlMaster=auto -o ControlPath='~/.ssh/cm-%C' example.com</code> 会展开出一串哈希。先把发布说明抓成 <code>release-10.7</code>（<code>curl -s --max-time 25 https://www.openssh.org/txt/release-10.7 -o release-10.7</code>），再保存下面脚本为 <code>ssh107_gate.py</code> 并运行 <code>python ssh107_gate.py</code>：</p>
+<pre><code>import re
+import subprocess
+import sys
+
+NL = chr(10)
+SECTIONS = (
+    ("incompatible", "Potentially-incompatible changes" + NL + "--------------------------------", "Security" + NL + "========"),
+    ("security", "Security" + NL + "========", "New features" + NL + "------------"),
+    ("features", "New features" + NL + "------------", "Bugfixes" + NL + "--------"),
+    ("bugfixes", "Bugfixes" + NL + "--------", "Portability" + NL + "-----------"),
+    ("portability", "Portability" + NL + "-----------", "SHA256 (openssh"),
+)
+
+CONFIG = chr(10).join([
+    "Host bastion",
+    "    HostName 192.0.2.10",
+    "    ControlMaster auto",
+    "    ControlPath ~/.ssh/cm-%C",
+    "    KnownHostsCommand /usr/local/bin/kh_hook %H",
+    "    Compression yes",
+    "    ProxyJump jump.example.net;nc -v",
+    "",
+])
+
+
+def count_bullets(text):
+    total = 0
+    for name, start, end in SECTIONS:
+        part = text.split(start, 1)[1].split(end, 1)[0]
+        n = sum(1 for line in part.splitlines() if line.startswith(" * "))
+        print("  %-13s %3d bullets" % (name, n))
+        total += n
+    ids = set(re.findall("ANT-2026-[A-Z0-9]+", text))
+    print("  total         %3d bullets, %d ANT-2026 IDs" % (total, len(ids)))
+
+
+print("release-10.7 changelog:")
+count_bullets(open("release-10.7", encoding="utf-8", errors="replace").read())
+
+raw = subprocess.check_output(["ssh", "-V"], stderr=subprocess.STDOUT).decode("utf-8", "replace")
+m = re.search("OpenSSH_([0-9]+).([0-9]+)p?([0-9]*)", raw)
+ver = tuple(int(x) for x in m.groups())
+print("local ssh: OpenSSH_%d.%dp%s (10.7 shipped 2026-12-28)" % ver)
+print("upgrade needed: %s" % ("YES" if ver &lt; (10, 7, 0) else "no"))
+
+kex = subprocess.check_output(["ssh", "-Q", "kex"], text=True).splitlines()
+dh = sum(1 for k in kex if k.startswith("diffie-hellman-"))
+p256 = "ecdh-sha2-nistp256" in kex
+print("local KEX: %d diffie-hellman-*, ecdh-sha2-nistp256=%s" % (dh, p256))
+
+for line in CONFIG.splitlines():
+    s = line.strip()
+    if s.startswith("ControlPath ") and ("%C" in s or "%j" in s):
+        print("CHECK ControlPath: stale multiplex sockets will not match after upgrade")
+    elif s.startswith("KnownHostsCommand "):
+        print("CHECK KnownHostsCommand: parse/exec failure is now fatal")
+    elif s.startswith("Compression "):
+        print("CHECK Compression: server default will be disabled in a future release")
+    elif s.startswith("ProxyJump ") and any(c in s for c in ";|&amp;$`"):
+        print("CHECK ProxyJump: shell metacharacters are now rejected")</code></pre>
+<p>预期输出：</p>
+<pre><code>release-10.7 changelog:
+  incompatible   36 bullets
+  security       53 bullets
+  features       12 bullets
+  bugfixes      172 bullets
+  portability    16 bullets
+  total         289 bullets, 274 ANT-2026 IDs
+local ssh: OpenSSH_10.3p1 (10.7 shipped 2026-12-28)
+upgrade needed: YES
+local KEX: 7 diffie-hellman-*, ecdh-sha2-nistp256=True
+CHECK ControlPath: stale multiplex sockets will not match after upgrade
+CHECK KnownHostsCommand: parse/exec failure is now fatal
+CHECK Compression: server default will be disabled in a future release
+CHECK ProxyJump: shell metacharacters are now rejected</code></pre>
+<p>前六行是对发布说明的本地实点，可用来核对任何二手转述的条目数；后几行是把本机算法清单与一份含 <code>%C</code>、<code>KnownHostsCommand</code>、<code>Compression yes</code>、带分号的 <code>ProxyJump</code> 的配置按 10.7 规则过一遍。把它接到 CI 的配置 lint 阶段，升级前后各跑一次，差异就是需要人工确认的清单。</p>
+
+<h2>什么情况下这招不管用</h2>
+<p>这个闸门只解析文本与本机 <code>ssh -V</code> / <code>ssh -Q kex</code> 输出，不能替代在预发机上真升级、真建一次 ControlPath 复用连接、真触发一次 <code>KnownHostsCommand</code>。本机 10.3p1 上的四行 CHECK 是按 10.7 规则提前标红，不是已经复现出来的故障。</p>
+<p>发行版口径也要留神：Ubuntu、RHEL 常把上游修复回移进自己的 10.3p1 之类版本号，而这次便携版又出了 10.7p2 / 10.7p1 同内容双标签，单靠版本号字符串判断是否在射程内并不可靠，得看发行版 changelog 或实测具体行为。另外别把 274 个 ANT 编号当成 274 个高危 CVE：官方明文限定前三条之外影响有限，且这份公告没有活跃利用的证据。压缩与经典 DH 的弃用目前只是预告，今天不改不会断网，但留给迁移的时间窗口正在按更快的发版节奏收缩。</p>""",
+    "related": [
+        ("后量子 SSH 密钥：最弱一环与本机负结果", "blog/pq-ssh-yubikey-agent-2026/"),
+        ("Ansible Galaxy 导入日志泄露：文档片段执行链复盘", "blog/ansible-galaxy-doc-fragment-rce-2026/"),
+        ("GitHub 端点链路诊断：为什么 API 通而 git 协议不通", "blog/github-endpoint-link-diagnosis-2026/")
+    ]
+},
+{
     "slug": "claude-desktop-umber-finch-audit-2026",
     "category": "security",
     "date": "2026-12-28",
