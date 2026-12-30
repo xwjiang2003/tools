@@ -50,6 +50,239 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+"slug": "glibc-output-charset-cve-2026-136270-2026",
+"category": "security",
+"date": "2026-12-30",
+"updated": "2026-12-30",
+"tags": ["glibc", "CVE-2026-136270", "OUTPUT_CHARSET", "本地提权"],
+"title": "不输密码拿 root：glibc 的 OUTPUT_CHARSET 藏了 26 年，附 CVE-2026-136270 自查与修复",
+"description": "从 1999 年的一行 getenv 到 2026 年 12 月的 setuid 提权：拆解 glibc OUTPUT_CHARSET + UTF-7 + getopt 格式化字符串链，附发行版版本闸门与本机无害探针。",
+"keywords": "glibc 本地提权, CVE-2026-136270, OUTPUT_CHARSET, glibc OUTPUT_CHARSET 如何修复, glibc 提权漏洞 如何自查, AT_SECURE, unsecvars.h, gettext 格式化字符串, iconv UTF-7 漏洞, su -Z 提权, glibc 2.44 漏洞, Ubuntu libc6 安全更新, Debian libc6 修复版本, GLIBC-SA-2026-0033, setuid 环境变量清理, 容器 glibc 升级 教程, glibc 漏洞 实操 排查, 26 年老洞 root, chfn sudo umount 提权",
+"h1": "不输密码拿 root：glibc 的 OUTPUT_CHARSET 藏了 26 年，附 CVE-2026-136270 自查与修复",
+"summary": "<p>2026 年 12 月 8 日 glibc 提交 360590d 修掉了一个从 1999 年活到现在的环境变量读取；12 月 29 日 Wakefield 公开完整利用链，Hacker News 挂到 1158 分，12 月 30 日国内安全预警同步跟进。把一个普通用户变成 root，不需要密码，甚至不用等 su 弹出密码提示。</p>",
+"body": """<p>先看一条能自己验证的命令，不需要任何攻击载荷：</p>
+<pre><code>OUTPUT_CHARSET='UTF-7//MARKER123' LANGUAGE=de su -Z</code></pre>
+<p>在打补丁前的 Debian 12 上，Wakefield 的研究记录里这行会吐出 <code>+ACU-s: Ung+APw-ltige Option -- +ACU-c</code> 和下一行的 <code>+AA56.02657.02658.02659...</code>。后面的数字串来自你放进 <code>OUTPUT_CHARSET</code> 的标记，它本不该出现在一条“非法选项”报错里。Hacker News 标题说这是 26 年前的 bug（2026-12-29，1158 分）；按 glibc 自己的通告，源头提交是 1999-08-22，到 2026-12-08 修复其实是 27 年多——两个口径说的是同一件事：<code>getenv("OUTPUT_CHARSET")</code> 在 setuid 程序里活了四分之一个世纪。</p>
+
+<h2>四个提交，隔了 21 年才拼成一条链</h2>
+<p>单看任何一环都不像是能拿 root 的洞，这是它最难被早发现的原因。按 Wakefield 2026-12-29 的复盘（oss-security 2026-12-08/8 同步公告，GLIBC-SA-2026-0033）：</p>
+<table><tr><th>时间</th><th>提交</th><th>它做了什么</th></tr>
+<tr><td>1998-05-19</td><td>3081378bb2</td><td>给 <code>LANGUAGE</code> 加 SUID 路径检查，说明当时已经意识到 locale 环境变量的危险</td></tr>
+<tr><td>1999-08-22</td><td>c90a2db6e0c4</td><td><code>gettext</code> 改用 gconv，加入 <code>outcharset = getenv("OUTPUT_CHARSET")</code>，没用 secure 版本</td></tr>
+<tr><td>2000-09</td><td>74955460c5 / f6ad47269a</td><td>建立 <code>unsecvars.h</code> 不安全变量清单，漏掉 <code>OUTPUT_CHARSET</code>；同月加入 UTF-7 转换器</td></tr>
+<tr><td>2020-07 / 09</td><td>91927b7c76 / 7d4ec75e11</td><td>glibc 2.32 重写 iconv 字符集名解析，在堆上临时复制名字；2.33 让 gettext 用新解析器处理带后缀的 <code>OUTPUT_CHARSET</code></td></tr></table>
+<p>到 glibc 2.44，<code>unsecvars.h</code> 已经列了 34 个启动时要清掉的变量，仍然没有 <code>OUTPUT_CHARSET</code>。</p>
+
+<h2>NUL 终止符怎么变成了三个可打印字符</h2>
+<p>UTF-7 不直接传 NUL 字节，而是把 NUL 当成 16 个零 bit 做 Base64 编码，正常应该得到 <code>+AAA-</code>。<code>gettext</code> 把翻译串连同末尾的 NUL 字节一起喂给转换器，却没有通知“文本到此结束”，状态机只吐出两个 Base64 字符就停了，留下 <code>+AA</code>。下面这段纯标准库脚本按 UTF-7 的位缓冲规则复现这个尾部差异（它建模的是终止符丢失，不是完整提权利用）：</p>
+<pre><code># Model glibc UTF-7 conversion of a translated message plus its NUL terminator.
+# This is a state-machine model, not a full exploit against su.
+B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+DIRECT = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'(),-./:? ")
+for c in (chr(9), chr(10), chr(13)):
+    DIRECT.add(c)
+
+
+def encode(msg, flush):
+    out = []
+    units = [ord(c) for c in msg + chr(0)]
+    i = 0
+    while i &lt; len(units):
+        cp = units[i]
+        if cp &lt; 128 and chr(cp) in DIRECT:
+            out.append(chr(cp))
+            i += 1
+            continue
+        out.append("+")
+        bits = 0
+        nbits = 0
+        while i &lt; len(units):
+            cp = units[i]
+            if cp &lt; 128 and chr(cp) in DIRECT:
+                break
+            bits = (bits &lt;&lt; 16) | cp
+            nbits += 16
+            i += 1
+            while nbits &gt;= 6:
+                nbits -= 6
+                out.append(B64[(bits &gt;&gt; nbits) &amp; 63])
+            bits &amp;= (1 &lt;&lt; nbits) - 1
+        if flush or i &lt; len(units):
+            if nbits:
+                out.append(B64[(bits &lt;&lt; (6 - nbits)) &amp; 63])
+            out.append("-")
+    return "".join(out)
+
+
+msg = "Ungültige Option"
+a = encode(msg, True)
+b = encode(msg, False)
+print("flushed :", a)
+print("no flush:", b)
+print("ends_nul:", b.endswith(chr(0)))
+print("fprintf :", b[-3:] + "56.02657.02658.02659...")</code></pre>
+<pre><code>flushed : Ung+APw-ltige Option+AAA-
+no flush: Ung+APw-ltige Option+AA
+ends_nul: False
+fprintf : +AA56.02657.02658.02659...</code></pre>
+<p>于是翻译后的错误消息不再以 NUL 结尾。单靠这一点只是越界读；真正把它抬成写原语的是 2020 年那次解析器重写：攻击者塞进 <code>OUTPUT_CHARSET</code> 的字符集名副本落在堆上，和翻译消息相邻，越界读出的正好是攻击者可控的字节。最后一环在 <code>getopt</code>——它把翻译后的错误消息作为 <code>fprintf</code> 的第二个参数，也就是格式字符串。格式化指令一旦被解析，<code>%n</code> 就给了 root 进程内的写原语。失败不会留下痕迹，只会让程序崩溃，攻击者重跑即可：据 Wakefield 实测，Debian 12 的 <code>su</code> 约 1/2，Ubuntu 24.04 桌面约 1/170 到 1/260，最慢的 RHEL 9 真实 VM 用 <code>umount</code> 约 1/1500、平均半小时。</p>
+
+<h2>现场证据：devtools.help 这台机器为什么没中</h2>
+<p>Ubuntu CVE 页（2026-12-08 发布、12-16 更新）给 26.04 的修复版本是 <code>2.43-2ubuntu2.8</code>，24.04 是 <code>2.39-0ubuntu8.13</code>，22.04 是 <code>2.35-0ubuntu3.19</code>，CVSS 3.1 评 7.8。本站服务器上 <code>libc6</code> 实际是 <code>2.43-2ubuntu2.9</code>，高于 26.04 修复线。现场清点还有两个细节：<code>/usr/bin/su</code> 带 setuid root 位，<code>/usr/bin</code> 下共 11 个 setuid 程序；德语目录 <code>/usr/share/locale/de/LC_MESSAGES/</code> 里有 <code>shadow.mo</code>、<code>apt.mo</code>、<code>dpkg.mo</code>，但没有 <code>util-linux.mo</code>，所以 <code>su</code> 的德语翻译消息在这台机器上根本取不到。用无害标记（不含任何格式化指令）跑上面的探针，输出是干净的英文 <code>su: invalid option -- 'Z'</code>，没有 <code>+AA</code> 也没有标记串。</p>
+
+<h2>什么情况下这套判断不管用</h2>
+<p>第一，别拿上游版本号比大小。Ubuntu 26.04 的 <code>2.43</code> 低于上游修复版 2.45，但已经回移了补丁；只看 <code>ldd --version</code> 的主版本号会把已修机器误报成有洞，也能把未修机器放过。必须按发行版完整包版本核对，Ubuntu 22.04/24.04、Debian 12/13 均有各自的回移版本（绿盟与腾讯云安全 2026-12-30 预警亦强调这一点）。</p>
+<p>第二，宿主机升了 libc6 不等于容器安全。每个容器带自己的 <code>libc.so.6</code> 和翻译文件，Wakefield 特别点名官方 <code>postgres</code> 与 <code>postgis</code> 镜像装了语言包，持有数据库权限、能执行 <code>COPY ... TO PROGRAM</code> 的人可以在容器内变成 root——宿主机 <code>dpkg</code> 的结果在这里毫无意义，必须重建镜像或逐容器核验。</p>
+<p>第三，不是所有 Linux 都在射程内。Alpine 等 musl 系统、裁掉语言包的 Ubuntu server/cloud 镜像和精简容器镜像没有这条 gettext 转换路径；Amazon Linux 2 与 CentOS 7 的 glibc 太老，复现不了这套技术，但 Amazon 仍发了补丁，照装即可。反过来，只在 shell 里 <code>unset OUTPUT_CHARSET</code> 不是修复：程序运行时可以重新 <code>setenv</code>，所以上游补丁同时改了两处——<code>unsecvars.h</code> 启动时清变量，<code>dcigettext.c</code> 改用 <code>__libc_secure_getenv</code> 在 AT_SECURE 下直接忽略它。</p>
+
+<h2>分步自查：把版本闸门跑在每台主机和每个镜像里</h2>
+<p>下面这段脚本把发行版完整包版本比较做成可执行闸门；把 <code>HOSTS</code> 换成你的 <code>dpkg-query -W -f='${Version}' libc6</code> 与容器清点结果，再配合 <code>find /usr/bin -maxdepth 1 -perm -4000</code> 和 <code>ls /usr/share/locale/de/LC_MESSAGES/</code> 一起判断：</p>
+<pre><code># Distro-aware fixed-version gate for CVE-2026-136270 (OUTPUT_CHARSET / AT_SECURE).
+FIXED = {
+    "ubuntu 26.04": "2.43-2ubuntu2.8",
+    "ubuntu 24.04": "2.39-0ubuntu8.13",
+    "ubuntu 22.04": "2.35-0ubuntu3.19",
+    "debian 12": "2.36-9+deb12u15",
+    "debian 13": "2.41-12+deb13u6",
+}
+
+
+def tokens(s):
+    out, cur = [], ""
+    for ch in s:
+        if ch.isdigit() and (not cur or cur.isdigit()):
+            cur += ch
+        elif ch.isalpha() and (not cur or cur.isalpha()):
+            cur += ch
+        else:
+            if cur:
+                out.append((0, int(cur)) if cur.isdigit() else (1, cur))
+                cur = ""
+            if ch not in ".+":
+                out.append((1, ch))
+    if cur:
+        out.append((0, int(cur)) if cur.isdigit() else (1, cur))
+    return out
+
+
+HOSTS = [
+    ("devtools.help", "ubuntu 26.04", "2.43-2ubuntu2.9"),
+    ("ubuntu-24-builder", "ubuntu 24.04", "2.39-0ubuntu8.12"),
+    ("postgres:16 image", "debian 12", "2.36-9+deb12u15"),
+    ("alpine:3.21", "musl", "musl-1.2.5"),
+]
+
+for host, distro, ver in HOSTS:
+    need = FIXED.get(distro, "-")
+    if need == "-":
+        verdict = "NOT_APPLICABLE"
+    else:
+        verdict = "PATCHED" if tokens(ver) &gt;= tokens(need) else "VULNERABLE"
+    print("%-18s %-13s %-16s %-16s %s" % (host, distro, ver, need, verdict))</code></pre>
+<pre><code>devtools.help      ubuntu 26.04  2.43-2ubuntu2.9  2.43-2ubuntu2.8  PATCHED
+ubuntu-24-builder  ubuntu 24.04  2.39-0ubuntu8.12 2.39-0ubuntu8.13 VULNERABLE
+postgres:16 image  debian 12     2.36-9+deb12u15  2.36-9+deb12u15  PATCHED
+alpine:3.21        musl          musl-1.2.5       -                NOT_APPLICABLE</code></pre>
+<p>修复动作只有一条：用发行版包管理器安装 2026-12-08 之后的 glibc 安全更新，重启或拉起全部长运行进程（含容器），再用上面的闸门复验。RHEL 8 与 Debian 11 虽然主版本不是 2.32/2.33，但回移植了相关改动，同样要按厂商公告核对。一台长期不重启的机器，光把 <code>libc6</code> 包升上去还不够——旧进程内存里映射的仍是老 <code>libc.so.6</code>。</p>""",
+"related": [("ConfusedTCP：双栈服务器被一条 ICMP 打崩的三种路径与临时缓解", "blog/confusedtcp-cve-2026-157840-2026/"), ("Ansible Galaxy 12 月 7 日入侵：文档片段 RCE 与凭据轮换", "blog/ansible-galaxy-doc-fragment-rce-2026/"), ("OpenSSH 10.7 升级后复用连接对不上：不兼容变更自查", "blog/openssh-107-controlpath-incompatible-2026/")]
+},
+{
+"slug": "confusedtcp-cve-2026-157840-2026",
+"category": "security",
+"date": "2026-12-30",
+"updated": "2026-12-30",
+"tags": ["ConfusedTCP", "CVE-2026-157840", "Linux 内核", "ICMP"],
+"title": "双栈服务器被一条 ICMP 打崩：ConfusedTCP（CVE-2026-157840）三条路径与 iptables 缓解实操",
+"description": "127.0.0.6 占位符怎样把 IPv4 路由塞进 IPv6 套接字，三条远程路径各要多少包，以及那条 u32 规则到底匹配了哪一层。",
+"keywords": "ConfusedTCP, CVE-2026-157840, Linux 内核 远程 内存破坏, ConfusedTCP 如何修复, CVE-2026-157840 如何缓解, 127.0.0.6 ICMPv4 漏洞, iptables u32 127.0.0.6 教程, ip_no_pmtu_disc=2 实操, tcp_v4_err 类型混淆, ip6_xmit kernel panic, struct rtable struct rt6_info, SYN cookie v4-mapped 攻击, L2TP UDP/IPv6 漏洞, Linux 7.3.11 6.18.71, kernel panic 自查, 双栈服务器 安全加固, how to mitigate ConfusedTCP, step-by-step ICMP filter",
+"h1": "双栈服务器被一条 ICMP 打崩：ConfusedTCP（CVE-2026-157840）三条路径与 iptables 缓解实操",
+"summary": "<p>一条伪造的 ICMPv4 “需要分片” 错误，引用的不是公网地址，而是 <code>127.0.0.6 -&gt; 127.0.0.6</code>。2026 年 12 月 29 日公开后，它成了当年少见的“默认配置下远程可打崩”的内核洞：CVSS 8.1，3.6 到 7.3 全系在射程内。</p>",
+"body": """<p>先看日志里那一行：<code>RIP: 0010:ip6_xmit+0x25b/0x6f0</code>，<code>Comm: nginx</code>，紧接着 <code>Kernel panic - not syncing: Fatal exception</code>。nginx 只是被迫发包的那个人，坏东西在内核 TCP/IP 栈里。Juan Agustin Niccolini 于 2026-12-29 在 oss-security 公开 CVE-2026-157840（ConfusedTCP），Hacker News 252 分；绿盟科技 CERT 的 NS-2026-0063 与腾讯云安全在 12 月 30 日同步发预警。上游修复进了 7.4（12-20，commit <code>10d1066aa67c</code>）及稳定分支 7.3.11、6.18.71（12-23），但截至 12 月 29 日，6.12、6.6、6.1 三个常用稳定分支还没有补丁。</p>
+
+<h2>错在“它以为自己在说 IPv4”</h2>
+<p><code>struct sock</code> 里的 <code>sk_family</code> 记录的是套接字创建时的家族，不是此刻正在用的协议。IPv6 套接字能和 IPv4 对端通信，反过来不行；双栈服务器 accept 一个 IPv6 连接时，新套接字的三个 IPv4 地址字段（<code>sk_daddr</code>、<code>sk_rcv_saddr</code>、<code>inet_saddr</code>）没有值可填，就塞进占位地址 <code>127.0.0.6</code>，而且没有任何标记说明这是假的。</p>
+<p>ICMP “fragmentation needed” 错误消息按规定要引用触发它的原始报文头，而引用内容由发送方自己写。攻击者伪造一条引用 <code>127.0.0.6 -&gt; 127.0.0.6</code> 的 ICMPv4 错误，内核按 IPv4 四元组找到了那个实际在说 IPv6 的套接字，却没检查它当前用的协议，把较小的 IPv4 路由 <code>struct rtable</code>（作者构建 176 字节）存进了 <code>sk_dst_cache</code>。下一次服务器沿该连接发包，IPv6 代码按更大的 <code>struct rt6_info</code>（224 字节）去读，越界读出的一个值被当成指针，用于 per-CPU 统计计数自增——读到垃圾就是内核内存破坏，轻则 panic，重则写入可控地址。补丁没用 <code>sk_family</code> 判家族，而是查 TCP 的 <code>icsk_af_ops-&gt;net_header_len</code> 和 UDP 的本地地址语义，因为 v4-mapped 套接字和 IPv4 SYN 拉起的 request 同样标着 <code>AF_INET6</code>。</p>
+
+<h2>三条路径，账要分开算</h2>
+<p>发起方得先让内核查到那个占位符套接字，作者给出三条路，只有第一条不需要“默认之外”的额外条件：</p>
+<table><tr><th>路径</th><th>猜测量</th><th>每次猜测</th><th>实测 / 代价</th></tr>
+<tr><td>哈希碰撞（任意配置）</td><td>2^32</td><td>4 包</td><td>oracle 实测平均 16.1 小时/台（n=6），约 1.2 TB；碰撞可复用到重启</td></tr>
+<tr><td>SYN cookie（默认配置）</td><td>2^29</td><td>1 包</td><td>4 vCPU + Ubuntu 24.04 + 默认 nginx，48 分钟 panic，约 40 GB</td></tr>
+<tr><td>无 peer port 的 UDP/IPv6 L2TP</td><td>0</td><td>—</td><td>知道隧道端口即可确定性触发，非默认配置</td></tr></table>
+<p>把包数折到线上，SYN cookie 路线比哈希碰撞路线少发 32 倍数据包（2^32×4 ÷ 2^29 = 32），这也是它成为最高效崩溃路径的原因。但它对 RCE 不实用：唯一 oracle 就是崩溃本身，每写一次都得重新猜 cookie。作者演示远程代码执行用的是哈希碰撞路线，条件写得很明白：Debian 云内核 <code>6.12.118+deb13-cloud-amd64</code>、关闭 KASLR、预先免费送一个碰撞、Go 服务监听 8080，80 分钟改写 <code>core_pattern</code> 指向攻击者命令，等下一次进程 dump core 时以 root 执行。下面这段脚本把这些数字复算出来：</p>
+<pre><code># Cost arithmetic for the three ConfusedTCP remote routes (agus.red, 2026-12-29).
+ROUTES = [
+    ("hash collision", 2 ** 32, 4, "16.1 h oracle (n=6), ~1.2 TB"),
+    ("SYN cookie", 2 ** 29, 1, "48 min panic (4 vCPU nginx), ~40 GB"),
+    ("L2TP no peer port", 0, 0, "deterministic, no guessing"),
+]
+
+for name, guesses, per, reported in ROUTES:
+    wire = guesses * per
+    print("%-18s %-11d %-3d %-12d %s" % (name, guesses, per, wire, reported))
+
+print("SYN cookie sends %d x fewer packets than hash collision" % ((2 ** 32 * 4) // (2 ** 29)))</code></pre>
+<pre><code>hash collision     4294967296  4   17179869184  16.1 h oracle (n=6), ~1.2 TB
+SYN cookie         536870912   1   536870912    48 min panic (4 vCPU nginx), ~40 GB
+L2TP no peer port  0           0   0            deterministic, no guessing
+SYN cookie sends 32 x fewer packets than hash collision</code></pre>
+
+<h2>那条 iptables 规则到底在匹配哪一层的地址</h2>
+<p>两条默认路径的 ICMP 错误都引用 <code>127.0.0.6 -&gt; 127.0.0.6</code>，而这个包任何合法客户端都不会发，过滤它就够了：</p>
+<pre><code>sudo iptables -I INPUT ! -i lo -p icmp --icmp-type destination-unreachable -m u32 --u32 "0>>22&amp;0x3C@20=0x7f000006" -j DROP</code></pre>
+<p>拆开 <code>u32</code> 表达式：<code>0&gt;&gt;22&amp;0x3C</code> 从 ICMP 报头第 0 个字取出 IPv4 首部长度（IHL×4），<code>@20</code> 从该偏移跳到被引用的原始 IP 头，比对它的源地址 <code>0x7f000006</code> 也就是 <code>127.0.0.6</code>。注意它匹配的是<strong>引用报文里的地址</strong>，不是外层 ICMP 包的源地址，所以把它改成按外层源 IP 过滤就完全失效。若还跑着未绑定 peer port 的 UDP/IPv6 L2TP 隧道，这条规则挡不住，需要加 <code>sudo sysctl -w net.ipv4.ip_no_pmtu_disc=2</code>，代价是关掉 IPv4 路径 MTU 发现，某些链路会变慢甚至挂起。</p>
+
+<h2>现场证据：本站服务器在不在射程里</h2>
+<p>在 devtools.help 服务器上直接读取的运行状态：<code>uname -r</code> 为 <code>7.0.0-1006-aws</code>，<code>net.ipv6.conf.all.disable_ipv6 = 0</code>，<code>net.ipv4.ip_no_pmtu_disc = 0</code>，<code>iptables -S INPUT</code> 里只有 10808 端口的三条规则，没有上面那条 u32 规则。本次没有在服务器上发送任何伪造 ICMP 或 PoC，只做版本与配置清点。按作者给出的区间，<code>7.0.0</code> 落在 3.6 起可造成内存破坏、7.4 才修复的范围，且不在已公布的 7.3.11 / 6.18.71 / 7.4 修复名单，发行版是否回移补丁未能核实，因此按保守口径列为待升级或先上临时规则。下面的闸门把这条判断写成可复跑的脚本（把 <code>ROWS</code> 换成你的机器清单）：</p>
+<pre><code># Kernel version gate for ConfusedTCP (CVE-2026-157840), snapshot 2026-12-29.
+def ver(release):
+    head = release.split("+")[0].split("-")[0]
+    parts = [int(x) for x in head.split(".")[:3]]
+    while len(parts) &lt; 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def status(release):
+    v = ver(release)
+    if v &gt;= (7, 4, 0):
+        return "FIXED"
+    if v[:2] == (7, 3) and v[2] &gt;= 11:
+        return "FIXED"
+    if v[:2] == (6, 18) and v[2] &gt;= 71:
+        return "FIXED"
+    if v &lt; (3, 6, 0):
+        return "NO_OOB_BEFORE_3.6"
+    return "AFFECTED_CHECK_BACKPORT"
+
+
+ROWS = [
+    ("devtools.help", "7.0.0-1006-aws", True, False),
+    ("debian-13-cloud", "6.12.118+deb13-cloud-amd64", True, False),
+    ("ubuntu-24-lab", "6.8.0-45-generic", True, False),
+    ("patched-node", "6.18.71", True, False),
+    ("ipv4-only-box", "6.1.0-37-amd64", False, False),
+]
+
+for host, release, dual, u32 in ROWS:
+    st = status(release)
+    if st == "FIXED" or st.startswith("NO_OOB") or not dual or u32:
+        verdict = "NO_ACTION"
+    else:
+        verdict = "PATCH_OR_U32"
+    print("%-16s %-28s %-24s %s" % (host, release, st, verdict))</code></pre>
+<pre><code>devtools.help    7.0.0-1006-aws               AFFECTED_CHECK_BACKPORT  PATCH_OR_U32
+debian-13-cloud  6.12.118+deb13-cloud-amd64   AFFECTED_CHECK_BACKPORT  PATCH_OR_U32
+ubuntu-24-lab    6.8.0-45-generic             AFFECTED_CHECK_BACKPORT  PATCH_OR_U32
+patched-node     6.18.71                      FIXED                    NO_ACTION
+ipv4-only-box    6.1.0-37-amd64               AFFECTED_CHECK_BACKPORT  NO_ACTION</code></pre>
+
+<h2>什么情况下这套处置不管用</h2>
+<p>先说攻击侧的两个前提：SYN cookie 路线要求攻击者网络允许伪造源地址，网络出口做了严格反向路径过滤时未必打得通；RCE 则依赖关掉 KASLR 且预先拿到碰撞，不能把实验条件等同于“生产机随便接管”。再说防御侧：临时规则只作用在命令执行的那个网络命名空间，容器有独立可达 IPv4 地址时要逐个 netns 配，而且 <code>iptables</code> 与 <code>sysctl</code> 两条命令都不跨重启，必须落盘到持久配置里；内核包升级后要重启并确认 <code>uname -r</code> 真的换了新内核，否则旧内核还在跑。最后，6.12 / 6.6 / 6.1 截至 12 月 29 日尚无上游稳定补丁，发行版可能自行回移，判断时要看厂商公告而不是只看主版本号。</p>
+<p>补丁改的是 IPv4 ICMP 错误处理里的协议检查，合法的双栈 IPv4 通信仍然能收到路径 MTU 通知；临时过滤规则只是争取升级窗口，不该当成长期方案。</p>""",
+"related": [("glibc OUTPUT_CHARSET 藏了 26 年：CVE-2026-136270 自查与修复", "blog/glibc-output-charset-cve-2026-136270-2026/"), ("Linux TCP 端口劫持 CVE-2026-143532：SO_REUSEPORT 快路径复盘", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/"), ("Ansible Galaxy 12 月 7 日入侵：文档片段 RCE 与凭据轮换", "blog/ansible-galaxy-doc-fragment-rce-2026/")]
+},
+{
     "slug": "ansible-galaxy-doc-fragment-rce-2026",
     "category": "security",
     "date": "2026-12-29",

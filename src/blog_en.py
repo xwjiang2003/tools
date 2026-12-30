@@ -6,6 +6,239 @@
 """
 
 ARTICLES_EN = {
+"glibc-output-charset-cve-2026-136270-2026": {
+"slug": "glibc-output-charset-cve-2026-136270-2026",
+"category": "security",
+"date": "2026-12-30",
+"updated": "2026-12-30",
+"tags": ["glibc", "CVE-2026-136270", "OUTPUT_CHARSET", "local privilege escalation"],
+"title": "Root Without a Password: glibc's 26-Year-Old OUTPUT_CHARSET Bug, and How to Audit CVE-2026-136270",
+"description": "From one getenv call in 1999 to setuid root escalation in December 2026: the OUTPUT_CHARSET, UTF-7 and getopt format-string chain, plus a distro-aware version gate and a harmless local probe.",
+"keywords": "glibc local privilege escalation, CVE-2026-136270, OUTPUT_CHARSET, how to fix glibc OUTPUT_CHARSET, how to audit glibc privilege escalation, AT_SECURE, unsecvars.h, gettext format string, iconv UTF-7 bug, su -Z root escalation, glibc 2.44 vulnerability, Ubuntu libc6 security update, Debian libc6 fixed version, GLIBC-SA-2026-0033, setuid environment sanitization, how to upgrade glibc in containers, step-by-step glibc audit, 26 year old root bug, chfn sudo umount exploit",
+"h1": "Root Without a Password: glibc's 26-Year-Old OUTPUT_CHARSET Bug, and How to Audit CVE-2026-136270",
+"summary": "<p>On 2026-12-08 glibc committed 360590d to fix an environment-variable read written in 1999. On 2026-12-29 Wakefield published the full exploit chain, it reached 1158 points on Hacker News, and domestic security advisories followed on 2026-12-30. Turning an unprivileged user into root needs no password, and does not even wait for su to ask for one.</p>",
+"body": """<p>Start with a command that carries no exploit payload at all:</p>
+<pre><code>OUTPUT_CHARSET='UTF-7//MARKER123' LANGUAGE=de su -Z</code></pre>
+<p>On an unpatched Debian 12, Wakefield's research log shows <code>+ACU-s: Ung+APw-ltige Option -- +ACU-c</code> followed by <code>+AA56.02657.02658.02659...</code>. The digits came from the marker placed in <code>OUTPUT_CHARSET</code>; they have no business appearing in an invalid-option error. Hacker News calls this a 26-year-old bug (2026-12-29, 1158 points); using glibc's own starting commit of 1999-08-22, the span to the 2026-12-08 fix is closer to 27 years. Either way, <code>getenv("OUTPUT_CHARSET")</code> survived inside setuid programs for a quarter of a century.</p>
+
+<h2>Four commits, 21 years apart, make one chain</h2>
+<p>No single commit looks like a root vulnerability in isolation, which is why it went unnoticed. According to Wakefield's 2026-12-29 write-up (mirrored in oss-security on 2026-12-08 and GLIBC-SA-2026-0033):</p>
+<table><tr><th>Date</th><th>Commit</th><th>What it changed</th></tr>
+<tr><td>1998-05-19</td><td>3081378bb2</td><td>Added SUID path checks for LANGUAGE, showing locale variables were already known to be dangerous</td></tr>
+<tr><td>1999-08-22</td><td>c90a2db6e0c4</td><td>Switched gettext to gconv and added <code>outcharset = getenv("OUTPUT_CHARSET")</code>, not the secure variant</td></tr>
+<tr><td>2000-09</td><td>74955460c5 / f6ad47269a</td><td>Created unsecvars.h without listing OUTPUT_CHARSET; added the UTF-7 converter the same month</td></tr>
+<tr><td>2020-07 / 09</td><td>91927b7c76 / 7d4ec75e11</td><td>glibc 2.32 rewrote iconv charset-name parsing to copy names onto the heap; 2.33 used it for suffixed OUTPUT_CHARSET</td></tr></table>
+<p>By glibc 2.44, unsecvars.h listed 34 variables to strip at startup. OUTPUT_CHARSET was still missing.</p>
+
+<h2>How a NUL terminator turned into three printable characters</h2>
+<p>UTF-7 never passes a NUL byte through; it Base64-encodes 16 zero bits as <code>+AAA-</code>. gettext fed the translated string together with its trailing NUL byte to the converter, then never signalled end of input. The state machine emitted only two Base64 characters and stopped, leaving <code>+AA</code>. This stdlib-only script models that bit-buffer tail (it models the missing terminator, not a full root exploit):</p>
+<pre><code># Model glibc UTF-7 conversion of a translated message plus its NUL terminator.
+# This is a state-machine model, not a full exploit against su.
+B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+DIRECT = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'(),-./:? ")
+for c in (chr(9), chr(10), chr(13)):
+    DIRECT.add(c)
+
+
+def encode(msg, flush):
+    out = []
+    units = [ord(c) for c in msg + chr(0)]
+    i = 0
+    while i &lt; len(units):
+        cp = units[i]
+        if cp &lt; 128 and chr(cp) in DIRECT:
+            out.append(chr(cp))
+            i += 1
+            continue
+        out.append("+")
+        bits = 0
+        nbits = 0
+        while i &lt; len(units):
+            cp = units[i]
+            if cp &lt; 128 and chr(cp) in DIRECT:
+                break
+            bits = (bits &lt;&lt; 16) | cp
+            nbits += 16
+            i += 1
+            while nbits &gt;= 6:
+                nbits -= 6
+                out.append(B64[(bits &gt;&gt; nbits) &amp; 63])
+            bits &amp;= (1 &lt;&lt; nbits) - 1
+        if flush or i &lt; len(units):
+            if nbits:
+                out.append(B64[(bits &lt;&lt; (6 - nbits)) &amp; 63])
+            out.append("-")
+    return "".join(out)
+
+
+msg = "Ungültige Option"
+a = encode(msg, True)
+b = encode(msg, False)
+print("flushed :", a)
+print("no flush:", b)
+print("ends_nul:", b.endswith(chr(0)))
+print("fprintf :", b[-3:] + "56.02657.02658.02659...")</code></pre>
+<pre><code>flushed : Ung+APw-ltige Option+AAA-
+no flush: Ung+APw-ltige Option+AA
+ends_nul: False
+fprintf : +AA56.02657.02658.02659...</code></pre>
+<p>The translated error message is no longer NUL-terminated. On its own that is an out-of-bounds read. What promotes it to a write primitive is the 2020 parser rewrite: the attacker's charset-name copy lands on the heap next to the translated message, so the bytes read past the end are attacker-controlled. The final piece is getopt, which passes the translated message as the second argument to <code>fprintf</code> -- the format string itself. Once format directives are parsed, <code>%n</code> becomes a write primitive inside a root process. Failed attempts only crash the program and can be repeated: Wakefield measured roughly 1 in 2 for <code>su</code> on Debian 12, 1 in 170 to 1 in 260 on Ubuntu 24.04 desktop, and 1 in 1500 for <code>umount</code> on a real RHEL 9 VM, about half an hour on average.</p>
+
+<h2>Field evidence: why devtools.help did not take the bait</h2>
+<p>The Ubuntu CVE page (published 2026-12-08, updated 2026-12-16) lists fixed versions <code>2.43-2ubuntu2.8</code> for 26.04, <code>2.39-0ubuntu8.13</code> for 24.04, and <code>2.35-0ubuntu3.19</code> for 22.04, with CVSS 3.1 at 7.8. This site's server runs <code>libc6 2.43-2ubuntu2.9</code>, above the 26.04 fix line. Two more local facts matter: <code>/usr/bin/su</code> is setuid root, and <code>/usr/bin</code> holds 11 setuid binaries; the German catalog directory <code>/usr/share/locale/de/LC_MESSAGES/</code> has <code>shadow.mo</code>, <code>apt.mo</code> and <code>dpkg.mo</code> but no <code>util-linux.mo</code>, so su's German message cannot even be loaded here. Running the benign marker probe above (no format directives) returns plain English <code>su: invalid option -- 'Z'</code>, with neither <code>+AA</code> nor the marker.</p>
+
+<h2>Where this reasoning stops working</h2>
+<p>First, do not compare upstream version numbers. Ubuntu 26.04's <code>2.43</code> is lower than upstream 2.45 yet already carries the backport; checking only <code>ldd --version</code> will flag patched hosts as vulnerable and can miss unpatched ones. Match the full distribution package version, as both the 2026-12-30 NSFOCUS and Tencent Cloud advisories stress.</p>
+<p>Second, upgrading libc6 on the host does not fix containers. Each image carries its own <code>libc.so.6</code> and translation catalogs. Wakefield specifically calls out official <code>postgres</code> and <code>postgis</code> images that ship language packs: anyone with database privileges able to run <code>COPY ... TO PROGRAM</code> can become root inside that container, no matter what <code>dpkg</code> reports on the host. Rebuild images or audit each container individually.</p>
+<p>Third, not every Linux system is exposed. Alpine and other musl systems, Ubuntu server/cloud images without language packs, and trimmed container images lack this gettext conversion path. Amazon Linux 2 and CentOS 7 have glibc too old for the published technique, though Amazon still shipped a fix and you should install it. Conversely, unsetting <code>OUTPUT_CHARSET</code> in a shell is not a fix: programs can call <code>setenv</code> later, which is why the upstream patch touches two files -- unsecvars.h strips the variable at startup, and dcigettext.c switches to <code>__libc_secure_getenv</code> so AT_SECURE programs ignore it outright.</p>
+
+<h2>Step-by-step audit: run the version gate everywhere</h2>
+<p>The script below turns full package-version comparison into a runnable gate. Replace <code>HOSTS</code> with your own <code>dpkg-query -W -f='${Version}' libc6</code> and container inventory output, and combine it with <code>find /usr/bin -maxdepth 1 -perm -4000</code> plus <code>ls /usr/share/locale/de/LC_MESSAGES/</code>:</p>
+<pre><code># Distro-aware fixed-version gate for CVE-2026-136270 (OUTPUT_CHARSET / AT_SECURE).
+FIXED = {
+    "ubuntu 26.04": "2.43-2ubuntu2.8",
+    "ubuntu 24.04": "2.39-0ubuntu8.13",
+    "ubuntu 22.04": "2.35-0ubuntu3.19",
+    "debian 12": "2.36-9+deb12u15",
+    "debian 13": "2.41-12+deb13u6",
+}
+
+
+def tokens(s):
+    out, cur = [], ""
+    for ch in s:
+        if ch.isdigit() and (not cur or cur.isdigit()):
+            cur += ch
+        elif ch.isalpha() and (not cur or cur.isalpha()):
+            cur += ch
+        else:
+            if cur:
+                out.append((0, int(cur)) if cur.isdigit() else (1, cur))
+                cur = ""
+            if ch not in ".+":
+                out.append((1, ch))
+    if cur:
+        out.append((0, int(cur)) if cur.isdigit() else (1, cur))
+    return out
+
+
+HOSTS = [
+    ("devtools.help", "ubuntu 26.04", "2.43-2ubuntu2.9"),
+    ("ubuntu-24-builder", "ubuntu 24.04", "2.39-0ubuntu8.12"),
+    ("postgres:16 image", "debian 12", "2.36-9+deb12u15"),
+    ("alpine:3.21", "musl", "musl-1.2.5"),
+]
+
+for host, distro, ver in HOSTS:
+    need = FIXED.get(distro, "-")
+    if need == "-":
+        verdict = "NOT_APPLICABLE"
+    else:
+        verdict = "PATCHED" if tokens(ver) &gt;= tokens(need) else "VULNERABLE"
+    print("%-18s %-13s %-16s %-16s %s" % (host, distro, ver, need, verdict))</code></pre>
+<pre><code>devtools.help      ubuntu 26.04  2.43-2ubuntu2.9  2.43-2ubuntu2.8  PATCHED
+ubuntu-24-builder  ubuntu 24.04  2.39-0ubuntu8.12 2.39-0ubuntu8.13 VULNERABLE
+postgres:16 image  debian 12     2.36-9+deb12u15  2.36-9+deb12u15  PATCHED
+alpine:3.21        musl          musl-1.2.5       -                NOT_APPLICABLE</code></pre>
+<p>The remediation is one action: install the post-2026-12-08 glibc security update from your distribution, then restart or recycle every long-running process including containers, and re-run the gate. RHEL 8 and Debian 11 do not have native glibc 2.32/2.33 but backported the relevant changes, so check vendor advisories there too. On a host that stays up for months, upgrading the package alone leaves old processes mapped to the previous <code>libc.so.6</code> in memory.</p>""",
+"related": [("ConfusedTCP: how one ICMP packet crashes a dual-stack server", "blog/confusedtcp-cve-2026-157840-2026/"), ("Ansible Galaxy December 7 breach: doc-fragment RCE and credential rotation", "blog/ansible-galaxy-doc-fragment-rce-2026/"), ("OpenSSH 10.7 ControlPath incompatibility: an upgrade audit", "blog/openssh-107-controlpath-incompatible-2026/")]
+},
+"confusedtcp-cve-2026-157840-2026": {
+"slug": "confusedtcp-cve-2026-157840-2026",
+"category": "security",
+"date": "2026-12-30",
+"updated": "2026-12-30",
+"tags": ["ConfusedTCP", "CVE-2026-157840", "Linux kernel", "ICMP"],
+"title": "A Dual-Stack Server Crashed by One ICMP Packet: ConfusedTCP (CVE-2026-157840) and the iptables Mitigation",
+"description": "How the 127.0.0.6 placeholder puts an IPv4 route into an IPv6 socket, what each of the three remote routes costs, and which layer the u32 rule actually matches.",
+"keywords": "ConfusedTCP, CVE-2026-157840, Linux kernel remote memory corruption, how to fix ConfusedTCP, how to mitigate CVE-2026-157840, 127.0.0.6 ICMPv4 vulnerability, iptables u32 127.0.0.6 tutorial, ip_no_pmtu_disc=2 step-by-step, tcp_v4_err type confusion, ip6_xmit kernel panic, struct rtable struct rt6_info, SYN cookie v4-mapped attack, L2TP UDP/IPv6 vulnerability, Linux 7.3.11 6.18.71, kernel panic audit, dual-stack server hardening",
+"h1": "A Dual-Stack Server Crashed by One ICMP Packet: ConfusedTCP (CVE-2026-157840) and the iptables Mitigation",
+"summary": "<p>A forged ICMPv4 fragmentation-needed error does not quote a public address; it quotes <code>127.0.0.6 -&gt; 127.0.0.6</code>. Disclosed on 2026-12-29, it is one of the rare kernel bugs remotely reachable on a default configuration: CVSS 8.1, affecting 3.6 through 7.3.</p>",
+"body": """<p>Start with the log line: <code>RIP: 0010:ip6_xmit+0x25b/0x6f0</code>, <code>Comm: nginx</code>, then <code>Kernel panic - not syncing: Fatal exception</code>. nginx was only the process forced to transmit a packet; the defect sits in the kernel TCP/IP stack. Juan Agustin Niccolini disclosed CVE-2026-157840 (ConfusedTCP) on oss-security on 2026-12-29, where it reached 252 points on Hacker News; NSFOCUS CERT NS-2026-0063 and Tencent Cloud Security issued advisories on 2026-12-30. Upstream fixed it in 7.4 on 2026-12-20 (commit <code>10d1066aa67c</code>) and in stable 7.3.11 and 6.18.71 on 2026-12-23, but as of 2026-12-29 the widely deployed 6.12, 6.6 and 6.1 branches had no patch.</p>
+
+<h2>The type confusion sits in one cached route pointer</h2>
+<p><code>sk_family</code> in <code>struct sock</code> records the family used at socket creation, not the protocol spoken at a given moment. An IPv6 socket can talk to an IPv4 peer, never the reverse. When a dual-stack server accepts an IPv6 connection, the new socket has no IPv4 addresses to store, so three fields (<code>sk_daddr</code>, <code>sk_rcv_saddr</code>, <code>inet_saddr</code>) are filled with the placeholder <code>127.0.0.6</code>, with no flag marking it as fake.</p>
+<p>An ICMP fragmentation-needed error is supposed to quote the start of the packet that triggered it, and the sender writes that quoted content. Forging an ICMPv4 error quoting <code>127.0.0.6 -&gt; 127.0.0.6</code> makes the kernel find that IPv6 socket through the IPv4 lookup, without checking which family it is actually speaking. It then stores the smaller IPv4 route <code>struct rtable</code> (176 bytes in the author's build) in <code>sk_dst_cache</code>. The next time the server sends on that connection, IPv6 code reads it as the larger <code>struct rt6_info</code> (224 bytes) and picks up an out-of-bounds value that is used as a pointer for a per-CPU statistics increment. Garbage means kernel memory corruption: at minimum a panic, at worst a write to a chosen address. The fix does not trust <code>sk_family</code>; it inspects TCP's <code>icsk_af_ops-&gt;net_header_len</code> and UDP's local-address semantics, because v4-mapped sockets and requests created from an IPv4 SYN also carry <code>AF_INET6</code>.</p>
+
+<h2>Three routes, three separate cost models</h2>
+<p>The attacker first has to make the kernel find the placeholder socket. The author documents three ways, and only one of them needs no non-default configuration:</p>
+<table><tr><th>Route</th><th>Guesses</th><th>Packets per guess</th><th>Measured / cost</th></tr>
+<tr><td>Hash collision (any config)</td><td>2^32</td><td>4</td><td>16.1 h average per server via oracle (n=6), ~1.2 TB; collision reusable until reboot</td></tr>
+<tr><td>SYN cookie (default config)</td><td>2^29</td><td>1</td><td>48 min to panic on 4 vCPU Ubuntu 24.04 with default nginx, ~40 GB</td></tr>
+<tr><td>L2TP over UDP/IPv6 without peer port</td><td>0</td><td>--</td><td>Deterministic once tunnel ports are known; not a default setup</td></tr></table>
+<p>In wire packets, the SYN cookie route sends 32 times fewer packets than the hash-collision route (2^32 x 4 / 2^29 = 32), which is why it is the fastest path to a crash. It is also impractical for code execution: the only oracle is the crash itself, and every write needs a fresh cookie. The author's RCE demonstration used the hash-collision route under explicit conditions: Debian cloud kernel <code>6.12.118+deb13-cloud-amd64</code>, KASLR disabled, a collision handed to the attacker for free, and a Go server on port 8080; 80 minutes to overwrite <code>core_pattern</code> with an attacker-chosen command that runs as root at the next core dump. This script recomputes the packet counts:</p>
+<pre><code># Cost arithmetic for the three ConfusedTCP remote routes (agus.red, 2026-12-29).
+ROUTES = [
+    ("hash collision", 2 ** 32, 4, "16.1 h oracle (n=6), ~1.2 TB"),
+    ("SYN cookie", 2 ** 29, 1, "48 min panic (4 vCPU nginx), ~40 GB"),
+    ("L2TP no peer port", 0, 0, "deterministic, no guessing"),
+]
+
+for name, guesses, per, reported in ROUTES:
+    wire = guesses * per
+    print("%-18s %-11d %-3d %-12d %s" % (name, guesses, per, wire, reported))
+
+print("SYN cookie sends %d x fewer packets than hash collision" % ((2 ** 32 * 4) // (2 ** 29)))</code></pre>
+<pre><code>hash collision     4294967296  4   17179869184  16.1 h oracle (n=6), ~1.2 TB
+SYN cookie         536870912   1   536870912    48 min panic (4 vCPU nginx), ~40 GB
+L2TP no peer port  0           0   0            deterministic, no guessing
+SYN cookie sends 32 x fewer packets than hash collision</code></pre>
+
+<h2>What that iptables u32 rule actually matches</h2>
+<p>Both default routes deliver an ICMP error quoting <code>127.0.0.6 -&gt; 127.0.0.6</code>, a packet no legitimate client will ever send, so dropping it is enough:</p>
+<pre><code>sudo iptables -I INPUT ! -i lo -p icmp --icmp-type destination-unreachable -m u32 --u32 "0&gt;&gt;22&amp;0x3C@20=0x7f000006" -j DROP</code></pre>
+<p>Reading the u32 expression: <code>0&gt;&gt;22&amp;0x3C</code> extracts the IPv4 header length (IHL x 4) from the first word of the ICMP payload, and <code>@20</code> jumps from that offset to the quoted original IP header to compare its source address against <code>0x7f000006</code>, or <code>127.0.0.6</code>. The rule matches the <strong>quoted packet's address</strong>, not the outer ICMP source IP; rewriting it as a source-address filter disables it completely. If you also run L2TP tunnels over UDP/IPv6 created without a peer port, add <code>sudo sysctl -w net.ipv4.ip_no_pmtu_disc=2</code>, at the cost of turning off IPv4 path MTU discovery, which can slow or hang connections on some paths.</p>
+
+<h2>Field evidence: is this server in scope</h2>
+<p>Read directly from the devtools.help server: <code>uname -r</code> returns <code>7.0.0-1006-aws</code>, <code>net.ipv6.conf.all.disable_ipv6 = 0</code>, <code>net.ipv4.ip_no_pmtu_disc = 0</code>, and <code>iptables -S INPUT</code> contains only three rules for port 10808, with no u32 rule. No forged ICMP or PoC was sent from this server; this is a version and configuration inventory only. <code>7.0.0</code> falls in the range where memory corruption became possible in 3.6 and was fixed in 7.4, and it is not on the published fixed list of 7.3.11, 6.18.71 or 7.4. Whether the distribution backported the patch could not be confirmed, so the conservative verdict is to upgrade or apply the temporary rule. The gate below encodes that check; replace <code>ROWS</code> with your own fleet:</p>
+<pre><code># Kernel version gate for ConfusedTCP (CVE-2026-157840), snapshot 2026-12-29.
+def ver(release):
+    head = release.split("+")[0].split("-")[0]
+    parts = [int(x) for x in head.split(".")[:3]]
+    while len(parts) &lt; 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def status(release):
+    v = ver(release)
+    if v &gt;= (7, 4, 0):
+        return "FIXED"
+    if v[:2] == (7, 3) and v[2] &gt;= 11:
+        return "FIXED"
+    if v[:2] == (6, 18) and v[2] &gt;= 71:
+        return "FIXED"
+    if v &lt; (3, 6, 0):
+        return "NO_OOB_BEFORE_3.6"
+    return "AFFECTED_CHECK_BACKPORT"
+
+
+ROWS = [
+    ("devtools.help", "7.0.0-1006-aws", True, False),
+    ("debian-13-cloud", "6.12.118+deb13-cloud-amd64", True, False),
+    ("ubuntu-24-lab", "6.8.0-45-generic", True, False),
+    ("patched-node", "6.18.71", True, False),
+    ("ipv4-only-box", "6.1.0-37-amd64", False, False),
+]
+
+for host, release, dual, u32 in ROWS:
+    st = status(release)
+    if st == "FIXED" or st.startswith("NO_OOB") or not dual or u32:
+        verdict = "NO_ACTION"
+    else:
+        verdict = "PATCH_OR_U32"
+    print("%-16s %-28s %-24s %s" % (host, release, st, verdict))</code></pre>
+<pre><code>devtools.help    7.0.0-1006-aws               AFFECTED_CHECK_BACKPORT  PATCH_OR_U32
+debian-13-cloud  6.12.118+deb13-cloud-amd64   AFFECTED_CHECK_BACKPORT  PATCH_OR_U32
+ubuntu-24-lab    6.8.0-45-generic             AFFECTED_CHECK_BACKPORT  PATCH_OR_U32
+patched-node     6.18.71                      FIXED                    NO_ACTION
+ipv4-only-box    6.1.0-37-amd64               AFFECTED_CHECK_BACKPORT  NO_ACTION</code></pre>
+
+<h2>Where this mitigation stops working</h2>
+<p>On the attack side, the SYN cookie route requires a network that permits source-address spoofing, so strict reverse-path filtering at the upstream provider can block it. RCE relied on KASLR being off and a collision supplied in advance; that lab setup is not the same as arbitrary production takeover. On the defense side, both temporary commands apply only to the network namespace where they run, so containers with their own reachable IPv4 addresses need their own rules, and neither survives a reboot -- persist them in configuration. After a kernel package upgrade you must reboot and confirm <code>uname -r</code> actually changed, or the old kernel stays live. Finally, 6.12, 6.6 and 6.1 had no upstream stable patch as of 2026-12-29, and distributions may backport independently, so vendor advisories matter more than the mainline version number.</p>
+<p>The upstream fix adds protocol checks in IPv4 ICMP error handling, so legitimate dual-stack IPv4 traffic still receives PMTU notifications. Treat the filter as time bought for an upgrade, not a permanent substitute.</p>""",
+"related": [("Root without a password: glibc's 26-year-old OUTPUT_CHARSET bug", "blog/glibc-output-charset-cve-2026-136270-2026/"), ("Linux TCP port hijacking CVE-2026-143532: the SO_REUSEPORT fast path", "blog/linux-tcp-port-hijack-cve-2026-143532-2026/"), ("Ansible Galaxy December 7 breach: doc-fragment RCE and credential rotation", "blog/ansible-galaxy-doc-fragment-rce-2026/")]
+},
 "ansible-galaxy-doc-fragment-rce-2026": {
     "slug": "ansible-galaxy-doc-fragment-rce-2026",
     "category": "security",
