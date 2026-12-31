@@ -6,6 +6,133 @@
 """
 
 ARTICLES_EN = {
+"spannercg-codegraph-staleness-audit-2026": {
+"slug": "spannercg-codegraph-staleness-audit-2026",
+"category": "tooling",
+"date": "2026-12-31",
+"updated": "2026-12-31",
+"tags": ["SpannerCG", "code graph", "MCP", "AI coding"],
+"title": "Does SpannerCG Save Tokens? A 652-File Audit Starts With Stale Code",
+"description": "A static audit of SpannerCG 0.1.19 across 652 files, five freshness defenses and the stale-source fallback, with a runnable graph_audit.py and a pre-launch checklist.",
+"keywords": "SpannerCG, SpannerCG tutorial, SpannerCG token savings, SpannerCG benchmark, code graph MCP, AI coding code index, spannercg_explore, SpannerCG stale code, how to deploy SpannerCG, code graph token cost, SCIP reference resolution, SpannerCG source audit, AI coding agent tool calls, code index freshness, MCP code graph, SpannerCG vs grep, SpannerCG risks, how to reduce AI coding tokens, coding agent code context, Google SpannerCG hands-on",
+"h1": "Does SpannerCG Save Tokens? A 652-File Audit Starts With Stale Code",
+"summary": "<p>Google Cloud open-sourced SpannerCG on 2026-12-30, claiming up to 50% fewer tokens and 65% fewer tool calls in internal tests. In 72 external Claude Code sessions, tool calls fell on all six tasks, but total tokens fell on only one. I downloaded the 652 files in version 0.1.19 to inspect a less glamorous risk: whether the graph returns the code currently in your workspace.</p>",
+"body": """<p>Put two numbers next to each other. Google Cloud's 2026-12-30 post reports up to 50% fewer tokens and 65% fewer tool calls in internal A/B tests. In Max Nardit's 72 Claude Code sessions published the same day, tool calls fell on all six tasks, while total tokens fell on one, by 52%. A Django question used 79% more tokens. Both results can be true because the tasks and denominators differ.</p>
+<p>I cared about a third question missing from the launch copy: after symbols, calls and references are stored in a database, where does the source text come from? If an agent explains a new file through an old index, the saved tool calls buy one confident wrong answer.</p>
+
+<h2>Freshness is not a boolean in the 652-file release</h2>
+<p>On 2026-12-31 I downloaded the main branch of <a href="https://github.com/cloudspannerecosystem/spannercg">cloudspannerecosystem/spannercg</a>. package.json reports 0.1.19. Excluding node_modules, the tree contains 652 files, including 455 TypeScript files; the archive is 11.54 MB. This script reads source only. It starts no service and contacts no cloud database:</p>
+<pre><code>from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+files = [p for p in root.rglob('*') if p.is_file() and 'node_modules' not in p.parts]
+tools = (root / 'src/mcp/tools.ts').read_text(encoding='utf-8')
+provider = (root / 'src/mcp/source-provider.ts').read_text(encoding='utf-8')
+checks = {
+    'per_file_banner': 'formatStaleBanner' in tools,
+    'degraded_banner': 'formatDegradedBanner' in tools,
+    'footer': 'formatStaleFooter' in tools,
+    'freshness_state': "type Freshness = 'fresh' | 'drifted' | 'as-built'" in provider,
+    'range_gate': 'rangesTrustworthy' in provider,
+}
+print('files:', len(files))
+print('typescript:', sum(p.suffix == '.ts' for p in files))
+for name, ok in checks.items():
+    print(name + ':', 'yes' if ok else 'no')
+print('surface:', sum(checks.values()), '/', len(checks))</code></pre>
+<p>My output:</p>
+<pre><code>files: 652
+typescript: 455
+per_file_banner: yes
+degraded_banner: yes
+footer: yes
+freshness_state: yes
+range_gate: yes
+surface: 5 / 5</code></pre>
+<p>Five present entry points do not prove every path carries the state to the model. In <code>src/mcp/source-provider.ts</code>, a disk file matching the indexed hash is <code>fresh</code>. A changed local file is <code>drifted</code>. With no local file, source saved at index time is <code>as-built</code>. A separate field, <code>rangesTrustworthy</code>, matters too. If a drifted file has no saved body, the provider falls back to current disk text, whose lines may no longer match the graph; that field becomes false.</p>
+
+<h2>Where the token savings and the extra tokens come from</h2>
+<p>SpannerCG does not stuff a whole repository into the model. Its <code>spannercg_explore</code> tool returns relevant source, call paths and dependents together. A platform team runs <code>census</code> to select files, <code>index</code> to build the graph and <code>sync</code> to update it after merges. Engineers read the shared graph through MCP. References use best-effort name matching by default; a SCIP artifact from the build adds compiler-verified edges. In Nardit's Django test, resolved references rose from 59% to 97%.</p>
+<p>Costs fall when fewer search round trips and shorter final answers compensate for the returned source. One explore call can contain more contiguous code than a grep, so fewer actions do not guarantee fewer tokens. On Nardit's first four comprehension tasks, new input tokens rose by 71% to 206%. The Excalidraw task saved 52% largely because output fell from roughly 3,000 to 1,600 tokens, not because input shrank.</p>
+
+<h2>The path I would test first</h2>
+<p>Lines 159–166 of <code>source-provider.ts</code> make an explicit choice. When disk and index differ, the provider prefers the body saved at index time so graph, line numbers and source agree. Only when no body was saved does it return current disk text. That helps explain a deployed revision. It can hurt when the user is editing the current workspace.</p>
+<p>Nardit's stale-source probe hit exactly this branch. After changing a Click function without re-indexing, a shared graph with <code>--store-source</code> returned the old function without a marker. Five of six Claude Code runs called the graph and all five returned the old delimiter; the only run using grep was correct. The README also says local clones read directly from disk. Those two observations should not be collapsed into one claim: different read entrances can behave differently.</p>
+<p>The main branch now has five warning surfaces: a per-file banner for referenced files pending sync, a degraded banner when auto-sync stops permanently, a footer for unreferenced pending files, the provider's three-state freshness value, and a line-range trust gate. The project clearly treats freshness as a feature. That also means a version check should include the paths inside the installed build, not just the npm version string.</p>
+
+<h2>Validate in this order before benchmarking tokens</h2>
+<p>Index a file you are actively editing, change one line, then ask the agent for the current value. The answer must come from disk, and the tool result should say pending sync or mark the file drifted. Stop the watcher, change it again, and confirm a whole-index degraded warning appears. Check reference resolution next; do not assume call edges are accurate in a dynamic language without SCIP. Only then compare tokens, separating comprehension from repair tasks and recording new input, cache reads and output.</p>
+<p>Deployment has a floor. The CLI needs Node.js 22.16 or later. Shared Spanner requires Enterprise or Enterprise Plus; the listed node price starts at $1.23 per node-hour, about $898 for 730 hours before storage. Spanner Omni supports local experiments, with 4 vCPUs and 16 GB RAM suggested. Decide the data boundary before enabling <code>--store-source</code>: it permits zero-clone source snippets, and it also determines how old source can reappear.</p>
+
+<h2>When this does not help</h2>
+<p>If one grep locates the answer, the graph's fixed context overhead can erase the benefit. Heavy symbol overloading without SCIP produces misleading call edges. If CI sync lags by minutes, questions about a just-edited line should not go to the graph first. Regulated source needs data-classification and residency review before storage is enabled.</p>
+<p>SpannerCG deserves a trial on large, multi-repository codebases with repeated comprehension work. It should not replace search outright. Prove it returns current code before proving it reduces total tokens. Reverse that order and the benchmark looks good while production looks bad.</p>""",
+"related": [("AI coding context costs", "/blog/harness-tax-agent-efficiency-2026/"), ("Agent Skills and SKILL.md", "/blog/agent-skills-standard-2026/")]
+},
+
+"nist-p256-ed25519-2027-migration-2026": {
+"slug": "nist-p256-ed25519-2027-migration-2026",
+"category": "security",
+"date": "2026-12-31",
+"updated": "2026-12-31",
+"tags": ["NIST", "P-256", "Ed25519", "post-quantum"],
+"title": "NIST Ends P-256 and Ed25519 in 2027, Eight Years Early: How to Migrate",
+"description": "NIST's 2026-12-30 timeline deprecates curves below 384 bits now and disallows new protection after 2027, with a legacy-verification exception. Includes an OpenSSL certificate and key inventory script.",
+"keywords": "NIST P-256 ban, NIST Ed25519 2027, P-256 migration, Ed25519 migration tutorial, post-quantum PQC, NIST IR 8547, 2027 crypto migration, P-256 certificate check, Ed25519 key inventory, OpenSSL certificate curve, prime256v1, secp384r1, ML-KEM, ML-DSA, how to inspect certificate algorithms, how to upgrade HTTPS certificates, post-quantum migration checklist, cryptographic asset inventory, legacy signature verification, NIST crypto transitions, P-256 deadline",
+"h1": "NIST Ends P-256 and Ed25519 in 2027, Eight Years Early: How to Migrate",
+"summary": "<p>On 2026-12-30 NIST updated its Cryptographic Algorithm Transitions page: elliptic curves below 384 bits are deprecated now and cannot protect new data after 2027-12-31. The page does not say P-256 has been broken. It moves the migration window for certificates, SSH keys and signing systems from 2035 to 2027.</p>",
+"body": """<p>NIST's <a href="https://csrc.nist.gov/projects/crypto-transitions">Cryptographic Algorithm Transitions</a> page, updated on 2026-12-30, contains the sentence that matters: its statuses and dates supersede the transition guidance in SP 800-131A and NIST IR 8547. IR 8547, published on 2026-10-27, scheduled classical public-key algorithms through 2035. The new page disallows elliptic curves below 384 bits after 2027.</p>
+<p>The topic topped Hacker News, where discussion easily slides into “AI has broken P-256.” The official page does not say that. It cites continued quantum progress and recent traditional public-key cryptanalysis disclosed by U.S. frontier SI labs. NIST also says it remains confident in ML-KEM, ML-DSA and SLH-DSA. An earlier migration deadline and a practical break are different claims.</p>
+
+<h2>Four dates, with one exception you must preserve</h2>
+<p>The timeline is explicit. Now, curves smaller than 384 bits, including P-224, P-256, Ed25519, K-233, B-233, K-283 and B-283, are deprecated; finite-field DH and MQV with FIPS 186-type parameters are disallowed. After 2027-12-31, the small curves are disallowed. After 2028-12-31, RSA and P-384 or larger curves become deprecated. After 2032-12-31, quantum-vulnerable public-key algorithms are planned to be generally disallowed.</p>
+<p>The 2027 rule has a legacy-use exception. Verifying old signatures and recomputing keys for information already protected remain allowed. Generating new signatures, encrypting new data and establishing new keys do not. Historical archives will not all expire at midnight, but systems cannot keep issuing new P-256 certificates or tokens. Inventory signing and key establishment separately.</p>
+
+<h2>A certificate contains two algorithms; scan the right field</h2>
+<p>An ECDSA certificate usually names a public-key algorithm and a signature algorithm. The public-key algorithm says EC; the curve says prime256v1 or secp384r1. The signature algorithm says which hash and scheme the issuer used. Grepping only for <code>sha256</code> misses the curve that must move. Grepping only for <code>ECDSA</code> mislabels P-384 as a 2027 deadline.</p>
+<p>I generated P-256 and P-384 self-signed certificate and key pairs with OpenSSL 3.5.7 on Windows, then ran the read-only script below. It never prints private-key material. It reads metadata through <code>openssl x509</code> or <code>openssl pkey -text -noout</code>:</p>
+<pre><code>from pathlib import Path
+import subprocess
+import sys
+
+root = Path(sys.argv[1]).resolve()
+paths = sorted(list(root.glob('*.crt')) + list(root.glob('*.pem')))
+for path in paths:
+    kind = 'cert' if path.suffix == '.crt' else 'key'
+    if kind == 'cert':
+        cmd = ['openssl', 'x509', '-in', str(path), '-noout', '-text']
+    else:
+        cmd = ['openssl', 'pkey', '-in', str(path), '-passin', 'pass:', '-text', '-noout']
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode:
+        print(path.name + ': ERROR ' + proc.stderr.strip().splitlines()[-1])
+        continue
+    lines = proc.stdout.splitlines()
+    alg = next((x.split(':', 1)[1].strip() for x in lines if 'Public Key Algorithm:' in x), 'unknown')
+    curve = next((x.split(':', 1)[1].strip() for x in lines if 'NIST CURVE:' in x or 'ASN1 OID:' in x), '-')
+    sig = next((x.split(':', 1)[1].strip() for x in lines if 'Signature Algorithm:' in x), '-')
+    if kind == 'key' and alg == 'unknown' and curve != '-':
+        alg = 'EC'
+    status = {'prime256v1': 'DEPRECATED_NOW', 'secp384r1': 'DEPRECATE_AFTER_2028'}.get(curve, 'REVIEW')
+    print(path.name + ': ' + kind + ' | ' + alg + ' | ' + curve + ' | ' + sig + ' | ' + status)</code></pre>
+<p>The actual output follows. A dash for a private key's signature algorithm is normal; a private key has no issuer signature:</p>
+<pre><code>p256.crt: cert | id-ecPublicKey | prime256v1 | ecdsa-with-SHA256 | DEPRECATED_NOW
+p256.pem: key | EC | prime256v1 | - | DEPRECATED_NOW
+p384.crt: cert | id-ecPublicKey | secp384r1 | ecdsa-with-SHA256 | DEPRECATE_AFTER_2028
+p384.pem: key | EC | secp384r1 | - | DEPRECATE_AFTER_2028</code></pre>
+<p>OpenSSL 3.5's <code>pkey -text</code> did not print a Public Key Algorithm line, so the script labels a recognized EC key as EC. That is a compatibility rule, not a universal curve-to-algorithm map. Extend the rules for RSA, Ed25519, encrypted keys and certificate chains rather than reusing this table blindly.</p>
+
+<h2>Order migration by data lifetime, not algorithm buzz</h2>
+<p>Start with data in transit that must stay confidential for decades. Hybrid post-quantum TLS key exchange can move first; Google has announced X25519MLKEM768 as the preferred TLS 1.3 key exchange on supported Android 12+ devices. Next comes identity infrastructure: website certificates, code signing, SSH host keys and user keys. Third comes verification of historical archives, ensuring old signatures remain verifiable under the legacy-use exception.</p>
+<p>Browser deadlines can arrive earlier. Google plans to stop trusting certificate chains with ECDSA P-256 CA keys from 2027-03-15. Website operators need to ask their CA about root and intermediate curves and schedule chain replacement before then, not wait until the end of 2027.</p>
+
+<h2>When this does not help</h2>
+<p>The script inventories only .crt and unencrypted .pem files in one directory. It misses Java KeyStore, PKCS#12, database-resident keys, HSM objects, container images and signing services. It does not validate a full chain or issue post-quantum certificates. An old OpenSSL build may label newer algorithms unknown.</p>
+<p>Moving from P-256 to P-384 avoids the 2027 node, but P-384 becomes deprecated after 2028 and still needs replacement by the 2032 transition. It is a compatibility step, not the destination. Build an asset register now with purpose, owner and replacement date. Otherwise every standards update starts with another certificate-directory hunt.</p>""",
+"related": [("NSA 256-bit ECC and post-quantum migration", "/blog/nsa-256-bit-ecc-rediscovery-2026/"),("Post-quantum SSH with YubiKey", "/blog/pq-ssh-yubikey-agent-2026/")]
+},
+
 "glibc-output-charset-cve-2026-136270-2026": {
 "slug": "glibc-output-charset-cve-2026-136270-2026",
 "category": "security",

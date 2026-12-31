@@ -50,6 +50,133 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+"slug": "spannercg-codegraph-staleness-audit-2026",
+"category": "tooling",
+"date": "2026-12-31",
+"updated": "2026-12-31",
+"tags": ["SpannerCG", "代码图", "MCP", "AI 编程"],
+"title": "SpannerCG 代码图省 token 吗？我审计了 652 个文件，先看陈旧代码这道坎",
+"description": "下载 SpannerCG 0.1.19 源码做静态审计，核对 652 个文件、五道 freshness 防线与过期源码回退路径，附可运行的 graph_audit.py 和上线前检查清单。",
+"keywords": "SpannerCG, SpannerCG 教程, SpannerCG 省 token, SpannerCG 实测, 代码图 MCP, AI 编程 代码索引, spannercg_explore, SpannerCG 过期代码, SpannerCG 如何部署, code graph token 成本, SCIP 引用解析, SpannerCG 源码审计, AI coding agent 工具调用, 代码索引  freshness, MCP 代码图谱, SpannerCG 替代 grep, SpannerCG 风险, 如何降低 AI 编程 token, coding agent 代码上下文, Google SpannerCG 实操",
+"h1": "SpannerCG 代码图省 token 吗？我审计了 652 个文件，先看陈旧代码这道坎",
+"summary": "<p>Google Cloud 在 2026-12-30 开源 SpannerCG，宣称内部测试最多省 50% token、65% 工具调用。外部 72 次会话里，工具调用 6/6 个任务都降了，总 token 却只有 1/6 个任务下降。我下载了 0.1.19 的 652 个文件，先查比跑分更容易坑人的地方：图返回的代码到底是不是当前工作区那份。</p>",
+"body": """<p>先把两个数字摆在一起。Google Cloud 2026-12-30 的官方博客说，SpannerCG 在内部 A/B 测试中最多减少 50% token、65% 工具调用。Max Nardit 同日公布的 72 次 Claude Code 会话里，6 个任务的工具调用全部下降，总 token 只有 1 个任务下降，最大降幅 52%；另一个 Django 问题反而多了 79% token。两边都不一定撒谎，分母和任务形状不同。</p>
+<p>我关心的是第三个问题，它不在通稿里：代码图把符号、调用和引用关系存进数据库后，正文从哪里读？如果模型拿着旧索引解释新文件，省下的工具调用会变成一次自信的错误回答。</p>
+
+<h2>0.1.19 的 652 个文件里， freshness 不是一个布尔值</h2>
+<p>2026-12-31，我从 <a href="https://github.com/cloudspannerecosystem/spannercg">cloudspannerecosystem/spannercg</a> 的 main 分支下载源码，package.json 版本为 0.1.19。排除 node_modules 后共 652 个文件、455 个 TypeScript 文件，压缩包 11.54 MB。下面这段脚本只读源码，不启动服务，也不连接云数据库：</p>
+<pre><code>from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+files = [p for p in root.rglob('*') if p.is_file() and 'node_modules' not in p.parts]
+tools = (root / 'src/mcp/tools.ts').read_text(encoding='utf-8')
+provider = (root / 'src/mcp/source-provider.ts').read_text(encoding='utf-8')
+checks = {
+    'per_file_banner': 'formatStaleBanner' in tools,
+    'degraded_banner': 'formatDegradedBanner' in tools,
+    'footer': 'formatStaleFooter' in tools,
+    'freshness_state': "type Freshness = 'fresh' | 'drifted' | 'as-built'" in provider,
+    'range_gate': 'rangesTrustworthy' in provider,
+}
+print('files:', len(files))
+print('typescript:', sum(p.suffix == '.ts' for p in files))
+for name, ok in checks.items():
+    print(name + ':', 'yes' if ok else 'no')
+print('surface:', sum(checks.values()), '/', len(checks))</code></pre>
+<p>我的运行结果：</p>
+<pre><code>files: 652
+typescript: 455
+per_file_banner: yes
+degraded_banner: yes
+footer: yes
+freshness_state: yes
+range_gate: yes
+surface: 5 / 5</code></pre>
+<p>这五项只是入口存在，不等于每条路径都把状态递到了模型面前。<code>src/mcp/source-provider.ts</code> 把来源分成三态：磁盘字节与索引哈希一致是 <code>fresh</code>；本地文件已变化是 <code>drifted</code>；没有本地文件、只能读索引时保存的正文是 <code>as-built</code>。还有一个容易漏看的字段 <code>rangesTrustworthy</code>。如果 drifted 时没有保存旧正文，只能返回当前磁盘文本，那么图里的行号可能已经指错符号，这个字段会是 false。</p>
+
+<h2>省 token 的机制，和增加 token 的地方</h2>
+<p>SpannerCG 的核心不是“把整个仓库塞给模型”，而是让 <code>spannercg_explore</code> 一次返回相关源码、调用路径和依赖方。平台团队运行 <code>census</code> 选文件，<code>index</code> 建图，<code>sync</code> 在合并后增量更新；工程师通过 MCP 读同一张图。默认引用按名称做最大努力匹配，构建产物里带上 SCIP 文件后，才有编译器级引用。Max Nardit 的 Django 测试中，引用解析率从 59% 升到 97%。</p>
+<p>成本下降来自更少的搜索往返和更短的最终回答。成本上升也来自同一处：一次 explore 可能返回比 grep 更多的连续源码。工具调用次数统计的是动作，token 统计的是上下文体积，两者没有固定兑换率。Max Nardit 的数据里，最初四个理解任务的新输入 token 增加了 71%–206%；Excalidraw 任务最后能省 52%，主要因为输出从约 3000 降到 1600 token，而不是输入变少。</p>
+
+<h2>我查到最值得防的一条路径</h2>
+<p><code>source-provider.ts</code> 第 159–166 行的选择很明确：发现本地文件与索引不一致时，优先返回索引时保存的正文，保证图、行号和源码互相一致；没有保存正文才退回当前磁盘文本。这个设计对“解释已部署版本”有利，对“修改当前工作区”却可能危险。</p>
+<p>Max Nardit 的过期源码探针正好踩中它。修改本地 Click 函数但不重新索引，在共享图且启用 <code>--store-source</code> 时，MCP 无标记返回旧函数，6 次 Claude Code 运行中 5 次调用图并全部拿到旧分隔符；唯一一次用 grep 的回答正确。官方 README 同时提示本地 clone 会直接读磁盘，这句话与探针结果放在一起看，至少说明不同读取入口不能混为一谈。</p>
+<p>main 分支已经有五类提示来补这件事：被引用文件待同步时的逐文件 banner、自动同步永久停止时的 degraded banner、未引用文件的 footer、SourceProvider 的三态状态，以及行号可信度门控。它们说明项目知道新鲜度是产品能力。它们也意味着升级版本不能只看 npm 版本号，还要看这些路径是否真的进入你安装的构建产物。</p>
+
+<h2>上线前按这个顺序验，不要先跑 token 榜</h2>
+<p>先选一个正在改的文件，建索引后改一行，再问 agent 当前值。预期回答必须来自磁盘，并且工具结果应提示 pending sync 或明确标出 drifted。然后停掉 watcher，再改一次，确认出现整索引降级提示。接着检查引用解析率，动态语言没有 SCIP 时不要假设调用边准确。最后才做 token 对照，而且至少分“理解任务”和“修复任务”两类，记录新输入、缓存读取、输出三本账。</p>
+<p>部署也有门槛。CLI 需要 Node.js 22.16+；共享 Spanner 需要 Enterprise 或 Enterprise Plus，官方列出的节点价格从每节点小时 1.23 美元起，730 小时约 898 美元，还没算存储。本地实验可用 Spanner Omni，官方建议 4 vCPU、16 GB 内存。把源码存进 Spanner 前先确认 <code>--store-source</code> 的边界，它决定远端能否零 clone 返回正文，也决定旧正文会以什么方式出现。</p>
+
+<h2>什么情况下不管用</h2>
+<p>如果问题用一次 grep 就能定位，代码图的固定上下文开销可能吃掉收益。若仓库没有可用的 SCIP 索引、符号重名严重，调用边会误导 agent。若 CI 同步延迟以分钟计，问“刚改的这行为什么生效”就不该先问图。若是强监管代码，开启源码存储前还要过数据分级和区域驻留审查。</p>
+<p>我的判断是，SpannerCG 值得在大型、多仓库、重复理解任务上试，但不要把它当搜索替代品。先证明它返回的是当前代码，再证明它减少了总 token。顺序反了，benchmark 会很好看，线上会很难看。</p>""",
+"related": [("AI 编程工具上下文成本拆解", "/blog/harness-tax-agent-efficiency-2026/"), ("Agent Skills 标准与 SKILL.md 实战", "/blog/agent-skills-standard-2026/")]
+},
+
+{
+"slug": "nist-p256-ed25519-2027-migration-2026",
+"category": "security",
+"date": "2026-12-31",
+"updated": "2026-12-31",
+"tags": ["NIST", "P-256", "Ed25519", "后量子密码"],
+"title": "NIST 提前八年禁用 P-256 与 Ed25519：2027 年底前怎么迁移",
+"description": "NIST 2026-12-30 新时间表把小于 384 位椭圆曲线的禁用节点提前到 2027 年底，并明确遗留验证例外。附 OpenSSL 证书与私钥清点脚本，区分签名算法和公钥曲线。",
+"keywords": "NIST P-256 禁用, NIST Ed25519 2027, P-256 迁移, Ed25519 迁移教程, 后量子密码 PQC, NIST IR 8547, 2027 密码迁移, P-256 证书检查, Ed25519 密钥清点, OpenSSL 证书曲线, prime256v1, secp384r1, ML-KEM, ML-DSA, 如何检查证书算法, 如何升级 HTTPS 证书, 后量子迁移清单, 密码资产清点, 遗留签名验证, NIST crypto transitions, P-256 截止时间",
+"h1": "NIST 提前八年禁用 P-256 与 Ed25519：2027 年底前怎么迁移",
+"summary": "<p>2026-12-30，NIST 更新 Cryptographic Algorithm Transitions 页面，明确小于 384 位的椭圆曲线立即进入 deprecated，2027-12-31 之后禁止用于新保护。它没有说 P-256 已被攻破，但把证书、SSH 密钥和签名系统的迁移窗口从 2035 年底拉到 2027 年底。</p>",
+"body": """<p>NIST 在 2026-12-30 的 <a href="https://csrc.nist.gov/projects/crypto-transitions">Cryptographic Algorithm Transitions</a> 页面写了一句关键的话：本页状态和日期取代 SP 800-131A 与 NIST IR 8547 中的过渡指南。10 月 27 日发布的 IR 8547 给经典公钥算法排到 2035 年，新页面把小于 384 位椭圆曲线的禁用节点提前到 2027 年底。</p>
+<p>HN 当日这条议题冲到榜首，讨论很容易滑向“AI 已经破解 P-256”。官方页面没有这个结论。它给的理由是量子计算继续推进，加上美国前沿 SI 实验室最近披露的传统公钥密码分析进展。NIST 同时表示仍对 ML-KEM、ML-DSA、SLH-DSA 的安全有信心。迁移时间表提前和算法已被实用攻破，是两件事。</p>
+
+<h2>四个日期，先记住用途例外</h2>
+<p>新页面的时间线很清楚。现在，P-224、P-256、Ed25519、K-233、B-233、K-283、B-283 等小于 384 位的曲线进入 deprecated；采用 FIPS 186 类型参数的有限域 DH 与 MQV 直接 disallowed。2027-12-31 之后，小曲线被 disallowed。2028-12-31 之后，RSA 与 P-384 及更大曲线进入 deprecated。2032-12-31 之后，量子脆弱公钥算法计划全面 disallowed。</p>
+<p>2027 年这条有一个重要例外：legacy use。对已经保护的信息验证旧签名、重算已有密钥仍然允许；生成新签名、加密新数据、建立新密钥不允许。换句话说，历史归档不会在零点全部失效，但系统不能继续用 P-256 签发新证书或新 token。签名用途和密钥建立用途要分开统计。</p>
+
+<h2>证书文件里有两个算法，别扫错字段</h2>
+<p>一张 ECDSA 证书通常同时写“公钥算法”和“签名算法”。公钥算法告诉你是 EC，曲线告诉你是 prime256v1 还是 secp384r1；签名算法告诉你是签发者用什么哈希和方案签的。只 grep <code>sha256</code> 会漏掉真正要迁移的曲线，只 grep <code>ECDSA</code> 又会把 P-384 误报成 2027 年截止。</p>
+<p>我在 Windows 上用 OpenSSL 3.5.7 生成了 P-256、P-384 两对自签证书和私钥，再跑下面这个只读清点脚本。它不打印私钥内容，只调用 <code>openssl x509</code> 或 <code>openssl pkey -text -noout</code> 读取算法元数据：</p>
+<pre><code>from pathlib import Path
+import subprocess
+import sys
+
+root = Path(sys.argv[1]).resolve()
+paths = sorted(list(root.glob('*.crt')) + list(root.glob('*.pem')))
+for path in paths:
+    kind = 'cert' if path.suffix == '.crt' else 'key'
+    if kind == 'cert':
+        cmd = ['openssl', 'x509', '-in', str(path), '-noout', '-text']
+    else:
+        cmd = ['openssl', 'pkey', '-in', str(path), '-passin', 'pass:', '-text', '-noout']
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode:
+        print(path.name + ': ERROR ' + proc.stderr.strip().splitlines()[-1])
+        continue
+    lines = proc.stdout.splitlines()
+    alg = next((x.split(':', 1)[1].strip() for x in lines if 'Public Key Algorithm:' in x), 'unknown')
+    curve = next((x.split(':', 1)[1].strip() for x in lines if 'NIST CURVE:' in x or 'ASN1 OID:' in x), '-')
+    sig = next((x.split(':', 1)[1].strip() for x in lines if 'Signature Algorithm:' in x), '-')
+    if kind == 'key' and alg == 'unknown' and curve != '-':
+        alg = 'EC'
+    status = {'prime256v1': 'DEPRECATED_NOW', 'secp384r1': 'DEPRECATE_AFTER_2028'}.get(curve, 'REVIEW')
+    print(path.name + ': ' + kind + ' | ' + alg + ' | ' + curve + ' | ' + sig + ' | ' + status)</code></pre>
+<p>实际输出如下。注意私钥的 <code>Signature Algorithm</code> 显示为 <code>-</code> 是正常的，私钥没有签发者签名：</p>
+<pre><code>p256.crt: cert | id-ecPublicKey | prime256v1 | ecdsa-with-SHA256 | DEPRECATED_NOW
+p256.pem: key | EC | prime256v1 | - | DEPRECATED_NOW
+p384.crt: cert | id-ecPublicKey | secp384r1 | ecdsa-with-SHA256 | DEPRECATE_AFTER_2028
+p384.pem: key | EC | secp384r1 | - | DEPRECATE_AFTER_2028</code></pre>
+<p>OpenSSL 3.5 的 <code>pkey -text</code> 没有直接输出 Public Key Algorithm 行，所以脚本用已识别曲线把私钥算法标为 EC。这是兼容处理，不代表 OpenSSL 提供了曲线名到算法族的通用映射。遇到 RSA、Ed25519、加密私钥或证书链，应扩展规则，不要直接套这张表。</p>
+
+<h2>迁移顺序按数据寿命排，不按算法热度排</h2>
+<p>第一层是正在传输、但需要保密几十年的数据。TLS 密钥交换可以先接混合后量子方案，Google 已宣布 Android 12+ 支持 X25519MLKEM768 作为 TLS 1.3 首选密钥交换。第二层是身份基础设施，网站证书、代码签名、SSH 主机密钥和用户密钥。第三层是历史归档的验证路径，要确保旧签名在算法 disallowed 后仍能按 legacy use 验证。</p>
+<p>浏览器厂商的期限可能更早。Google 计划从 2027-03-15 起不再信任使用 ECDSA P-256 CA 密钥的证书链。对网站运营者来说，这不是等到 2027 年底才处理的事，而要向 CA 确认根证书和中间证书的曲线，以及更换链的排期。</p>
+
+<h2>什么情况下不管用</h2>
+<p>这个脚本只清点当前目录的 .crt 和未加密 .pem 文件，不覆盖 Java KeyStore、PKCS#12、数据库里的密钥、HSM 内部对象、容器镜像和代码签名服务。它也不会验证整条证书链，更不会替你签发后量子证书。OpenSSL 版本太旧时不认识新算法，可能把结果标成 unknown。</p>
+<p>把 P-256 换成 P-384 能避开 2027 年节点，但 2028 年又会进入 deprecated，2032 年仍要迁移。它可以作为短期兼容步骤，不是终局。真正该现在做的是把资产清点、用途标签、负责人和替换日期写进台账；否则每次标准更新都要重新翻一遍证书目录。</p>""",
+"related": [("NSA 256 位 ECC 与后量子迁移", "/blog/nsa-256-bit-ecc-rediscovery-2026/"), ("YubiKey 后量子 SSH 密钥实战", "/blog/pq-ssh-yubikey-agent-2026/")]
+},
+
+{
 "slug": "glibc-output-charset-cve-2026-136270-2026",
 "category": "security",
 "date": "2026-12-30",
