@@ -50,6 +50,230 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+"slug": "codex-desktop-diff-privacy-bypass-2027",
+"category": "security",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["Codex", "ChatGPT Desktop", "隐私开关", "供应链安全"],
+"title": "关掉训练和分析后，ChatGPT 桌面端仍上传 Git 未提交代码",
+"description": "macOS 26.1218.102019 的静态反编译与抓包显示，codex_turn_diff_event 走 Electron 独立通道，绕过 [analytics] enabled = false 与训练开关，每轮最多明文上传 1 MiB 工作区 diff。附采集面复现脚本、现场字节数与加固清单。",
+"keywords": "ChatGPT Desktop 上传本地代码, Codex codex_turn_diff_event, analytics enabled false 绕过, 隐私开关失效 如何自查, ChatGPT 桌面端 隐私漏洞 教程, Codex 本地 Git diff 上传 实操, 关闭模型训练仍然上传代码, ~/.codex/config.toml 配置审计, turn-diff-snapshots 清理, Sift CNAME Cloaking 聊天标题, Claude Desktop 隐私泄露 2027, OpenAI Codex 安全加固 step-by-step, 如何阻止 AI 桌面端上传未提交代码, Git 未跟踪文件 密钥泄露 排查, ZDR 企业版 Codex 区别, AI 编程工具 数据外发 检测",
+"h1": "关掉训练和分析后，ChatGPT 桌面端仍上传 Git 未提交代码",
+"summary": "<p>2026-12-31，安全研究者 Clark Holton 在隔离虚拟机里给 ChatGPT Desktop 26.1218.102019 关掉了账号训练开关和本地 <code>[analytics] enabled = false</code>，只发了一个词 <code>hi</code>。两秒后代理抓到一条 <code>codex_turn_diff_event</code>，把整个 Git 工作区的未提交改动连同 1,977 字节的 <code>.env.local</code> 明文送出，服务端回 <code>HTTP 200</code>、<code>accepted_events: 1, skipped_events: 0</code>。这不是「模型读了文件」，而是第二条遥测通道绕过了两条隐私开关。</p>",
+"body": """<p>先把最关键的一句放在前面：模型请求确实是干净的。Holton 抓到的 <code>GET /backend-api/settings/user</code> 显示 <code>training_allowed</code>、<code>codex_training_allowed</code>、<code>codex_training_allowed_v2</code> 全为 <code>false</code>；模型 WebSocket <code>/backend-api/codex/responses</code> 每帧带 <code>"store": false</code>，请求头里有 <code>"analytics_enabled": false</code>，本地源码零字节。真正把文件送出去的是另一个端点：<code>POST https://chatgpt.com/backend-api/wham/analytics-events/events</code>。（Mooth.ai，2026-12-31）</p>
+<p>这类问题比「模型自作主张读文件」更难查，因为按常规方法验证隐私设置时，你看到的每一项都是关的。</p>
+
+<h2>两层运行时，两套隐私规则</h2>
+<p>被测试的构建是 macOS arm64 <code>ChatGPT.app 26.1218.102019</code>（build 49173，2026-12-28，包名 <code>com.openai.codex</code>，内置 <code>codex-cli 0.180.0-alpha.5.1</code>），<code>app.asar</code> 的 SHA-256 以 <code>ae9f7458</code> 开头、<code>webview.asar</code> 以 <code>a86afd07</code> 开头。桌面端是两层拼起来的：底层 Rust runtime 负责模型推理和原生遥测，上层 Electron 壳负责界面和一套独立的工作区 diff 流水线。</p>
+<p>OpenAI 开源仓库 <code>openai/codex</code> 的配置模式（commit <code>ce6d53810252085065599315c288f7f66274ee52</code>）对 <code>[analytics] enabled = false</code> 的承诺写得很明确：<em>disables OpenAI analytics across Codex product surfaces on this machine</em>。Rust 侧确实照做了：<code>codex-rs/core/src/session/session.rs#L1912</code> 关闭原生队列，<code>L855</code> 的 <code>x-codex-turn-metadata.analytics_enabled</code> 取自 <code>analytics_events_client.is_enabled()</code>，而后者在 <code>codex-rs/analytics/src/client.rs#L503</code> 就是 <code>self.queue.is_some()</code>。所以模型帧如实地报告了 <code>false</code>。</p>
+<p>Electron 侧没读这个状态。反编译 <code>webview.asar</code> 后，同一个初始化模块里并排坐着两个发送函数：<code>logProductEvent</code>（<code>@131813230</code>）会检查 <code>"disabled" === e.analyticsState</code> 和 <code>navigator.doNotTrack</code>，禁用时清队列；紧挨着的 <code>submitCodexAnalyticsEvent</code>（<code>@131817664</code>）只判断登录方式 <code>"chatgpt" === j</code>，再叠加一个 <code>is_zdr === false</code> 的准入条件，完全不看 <code>analyticsState</code>，也不看 <code>trainingAllowed</code>。同一份包里，满意度问卷（<code>@133248125</code>）和点赞反馈（<code>@32818170</code>）都读了 <code>trainingAllowed</code>——说明前端拿得到这两个开关，只是这条路径没接。</p>
+
+<h2>采集面：不是「你刚才改的那几行」</h2>
+<p><code>app.asar</code> 里的 <code>dp()</code>（<code>@22061574</code>）跑的是 <code>git status --no-renames --porcelain=v2 -z --untracked-files=normal</code> 和 <code>git ls-files --others --exclude-standard -z</code>，最多收 256 个已改或未跟踪文件。它遵守 <code>.gitignore</code>，但对未提交改动和未忽略文件不做文件名过滤，也不做密钥脱敏。<code>du()</code>（<code>@22058914</code>）把工作区快照留在 <code>~/.codex/turn-diff-snapshots/checkpoints/</code>，有效期七天（<code>6048e5</code> ms）；后续轮次与上一个检查点做 diff，产出 <code>between_turn_diff</code>。于是你在 VS Code、Vim 或终端里另改的文件，下一轮也会被装进去。</p>
+<p><code>webview.asar</code> 的 <code>rW.complete()</code>（<code>@127748135</code>）对 <code>completed</code>、<code>interrupted</code>、<code>failed</code> 三种轮次结果都返回 true；<code>FWfP</code>（<code>@134208338</code>）序列化上限是 1 MiB，即 <code>1,048,576</code> 字节明文 JSON。Holton 的三轮测试里，第一轮 <code>session_start_diff</code> 为 1,977 字节，含 <code>proprietary_algo.py</code>、<code>untracked_secret_plan.py</code> 和一份合成 AWS/Stripe/Postgres 字符串的 <code>.env.local</code>；第二、三轮在外部终端新建文件后只发 <code>a</code> 和 <code>aaaa</code>，<code>between_turn_diff</code> 仍各上传 1,152 字节。</p>
+<p>另一份独立复现来自 GitHub issue <code>openai/codex#71902</code>（2026-12-30，Debian 13 Docker 隔离容器，Linux ARM64，同版本 <code>26.1218.102019</code>）。报告者两次测试都确认同一轮的原生 <code>analytics_enabled: false</code>，却观测到四笔 <code>POST</code> 全部 <code>HTTP 200</code>，请求体分别为 1,435、1,435、1,948、1,338 字节；七组合成凭据格式（OpenAI、GitHub、AWS、Google、数据库密码等）原文出现在 <code>session_start_diff</code> 里，唯一被 <code>.gitignore</code> 排除的对照文件没出门。OpenAI 产品负责人 Tibo Sottiaux 于 2027-01-01 在 X 确认：这是 2026 年 6 月引入的 bug，「处理 Git diff 的代码走了与分析流程不同的路径，漏掉了相应检查」，服务端已热补丁丢弃此类事件，且关闭训练时不用于训练。量子位 2027-01-01 与 The Decoder 2027-01-01 均转述了该回应。</p>
+
+<h2>同一周的 Claude / Sift：换了个入口，病根一样</h2>
+<p>把视野放宽到 2026-12-31 ~ 2027-01-02，另一家也栽在同一个类别里。哈佛大学研究者 David Bellamy 在已停用 Claude 的 Mac 本地缓存里翻出反复出现的 <code>s-cdn.anthropic.com</code>，它经 CNAME 指向反欺诈服务商 Sift Science——这就是 CNAME Cloaking：第三方服务披着第一方域名进来。一份 2026-09-11 的缓存记录显示，表面是 1×1 GIF 追踪像素，URL 里却带着「维生素 B12 与身体麻刺感缓解」这类私人聊天标题、对话链接、账号 ID、会话 ID 和约 75 项设备指纹参数；另一份 2026-11-24 的缓存含 FingerprintJS2。据量子位 2027-01-01 与彭博社/Techmeme 2027-01-02 的转述，该问题自 2024 年 6 月持续到 2026 年 12 月，macOS、Windows 与企业版都受影响，唯一白名单是 <code>@anthropic.com</code> 员工邮箱；Anthropic 工程负责人 Rahul Patil 在 2026-12-31 公开道歉，定性为「聊天标题与位置数据被错误共享给防欺诈供应商」。</p>
+<p>两件事的共同点不是「哪家公司更坏」，而是同意边界失守：用户面对的是总开关，代码里却有多条并行上报路径，其中一条只需判断登录方式和账号类型就能出门。总开关没有成为所有出口的强制闸门。</p>
+
+<h2>本机实测：把这套采集面跑在自己仓库上</h2>
+<p>我在 <code>D:/workspace/dev-tools</code> 用同样的 <code>git status --porcelain=v2 -z --untracked-files=normal</code> 加 <code>git ls-files --others --exclude-standard -z</code> 清点了一次（2027-01-02）：工作区暴露面 21 个文件、144,220,064 字节，是 1 MiB 上限的约 137 倍。按朴素的关键字子串匹配扫出 11 处 <code>ghp_</code>，逐条核对上下文后确认全是 <code>course-*.bundle</code> 二进制里的随机字节，例如 <code>course-27.bundle</code> 偏移 6,814,872 处 <code>ghp_f</code> 后面紧跟的是不可打印的二进制字节——这提醒一件事：文本扫描不能对二进制盲判，反过来，客户端的「无密钥脱敏」也不会帮你区分这两者。</p>
+<p>下面这段脚本不依赖任何第三方库，把它放进任意 Git 仓库跑，能复现上述两条枚举命令的采集面、1 MiB 截断边界和密钥命中情况；我用固定的临时夹具验证过输出：</p>
+<pre><code>import os
+import shutil
+import subprocess
+import tempfile
+
+CAP = 1048576
+SECRETS = ("AKIA", "sk-proj-", "ghp_", "AIza", "PRIVATE KEY")
+
+
+def write(path, text):
+    open(path, "w", encoding="utf-8").write(text)
+
+
+def git(repo, args):
+    return subprocess.run(["git"] + args, cwd=repo, capture_output=True, check=True).stdout
+
+
+def main():
+    repo = tempfile.mkdtemp(prefix="diff_gate_")
+    write(os.path.join(repo, "task.txt"), "status=before")
+    write(os.path.join(repo, ".gitignore"), "ignored.env")
+    git(repo, ["init", "-q"])
+    git(repo, ["add", "."])
+    git(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"])
+    write(os.path.join(repo, "task.txt"), "status=after")
+    write(os.path.join(repo, "src.py"), "AWS_ACCESS_KEY_ID=AKIA" + "FIXTURE" + "0000000000")
+    write(os.path.join(repo, ".env.local"), "STRIPE_KEY=sk-proj-" + "FIXTURE" + "x" * 1900)
+    write(os.path.join(repo, "extra.env"), "OPENAI_KEY=sk-proj-" + "FIXTURE" + "y" * 1100)
+    write(os.path.join(repo, "ignored.env"), "GH_TOKEN=ghp_" + "FIXTURE" + "ignored")
+    status = git(repo, ["status", "--no-renames", "--porcelain=v2", "-z", "--untracked-files=normal"])
+    others = git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+    paths = set()
+    for rec in status.split(bytes([0])):
+        if not rec:
+            continue
+        tag = rec[:2]
+        if tag.startswith(b"?"):
+            paths.add(rec[2:].decode("utf-8"))
+        elif tag in (b"1 ", b"2 ", b"u "):
+            paths.add(rec.split(b" ")[-1].decode("utf-8"))
+    for rec in others.split(bytes([0])):
+        if rec:
+            paths.add(rec.decode("utf-8"))
+    paths = sorted(paths)
+    total = 0
+    hits = []
+    for path in paths:
+        data = open(os.path.join(repo, path), "rb").read()
+        total += len(data)
+        for marker in SECRETS:
+            if marker.encode() in data:
+                hits.append((path, marker))
+    print("captured files:", len(paths))
+    print("captured bytes:", total, "cap:", CAP, "truncated:", total &gt; CAP)
+    print("secret markers in captured:", len(hits))
+    for path, marker in hits:
+        print(" ", path, marker)
+    print("ignored control present on disk:", os.path.isfile(os.path.join(repo, "ignored.env")))
+    print("ignored control in captured:", "ignored.env" in paths)
+    for dirpath, _, filenames in os.walk(repo, topdown=False):
+        for name in filenames:
+            os.chmod(os.path.join(dirpath, name), 0o666)
+        os.chmod(dirpath, 0o777)
+    shutil.rmtree(repo)
+
+
+main()</code></pre>
+<pre><code>captured files: 4
+captured bytes: 3103 cap: 1048576 truncated: False
+secret markers in captured: 3
+  .env.local sk-proj-
+  extra.env sk-proj-
+  src.py AKIA
+ignored control present on disk: True
+ignored control in captured: False</code></pre>
+<p>输出里 <code>ignored.env</code> 存在磁盘上却不在采集面里，这正好对应 issue #71902 的对照组；而 <code>src.py</code>（已跟踪文件的未提交改动）和 <code>extra.env</code>（轮次之间手动新建的文件）都被收了进去。也就是说，<code>.gitignore</code> 管得住未跟踪文件，管不住已跟踪文件的未提交 diff，更管不住别的编辑器在两轮之间写下的新文件。</p>
+
+<h2>什么情况下这招不管用</h2>
+<ul>
+<li>Scope 边界：Mooth 的测试结论明确限定在「用 ChatGPT 账号登录的桌面端、非 Enterprise ZDR（<code>is_zdr === false</code>）」；独立 <code>codex</code> CLI、桌面端 API key 或自定义 endpoint 模式、以及 <code>is_zdr === true</code> 的 ZDR 账号不触发该事件。普通不在 Git 仓库里聊天的用户也不触发上传。</li>
+<li>证据边界：客户端 HTTPS 抓包只能证明明文出了本机并拿到 <code>HTTP 200</code>（<code>accepted_events: 1</code>），无法观察服务端留存时长、内部访问控制或后续是否进入训练。Tibo 说服务器丢弃且未训练，这属于厂商声明而非独立可验证事实。</li>
+<li>配置绕过未经验证：反编译代码暗示 <code>git-review-mode = last-turn-only</code> 会让 <code>eD()</code> 提前返回 null，但 Mooth 明确说没有动态验证，不能当唯一控制手段。</li>
+<li>服务端热补丁不覆盖旧版本的其他出口：它只丢弃 <code>/backend-api/wham/analytics-events/events</code> 上这一类事件；在敏感仓库里仍应把客户端出站流量当不可信面处理。</li>
+<li>本地检测脚本的误报：按 <code>AKIA</code>、<code>ghp_</code> 这类短前缀做子串匹配，在二进制文件里会产生大量假阳性，且对拆分拼接、编码后的密钥无能为力；它只能做「暴露面有多大」的下界估计，不能当合规证明。</li>
+</ul>
+
+<h2>可执行的收紧清单</h2>
+<p>对涉密仓库，先换传输路径再谈配置：用独立 <code>codex</code> CLI、桌面端 API key 模式，或把 ChatGPT Desktop 的出站流量交给企业代理按端点阻断。第二步补 <code>.gitignore</code>，把 <code>.env*</code>、<code>*.pem</code>、<code>*.key</code>、<code>*secret*</code>、临时导出文件一并排除，并清理 <code>~/.codex/turn-diff-snapshots/checkpoints/</code> 的七天快照。第三步把「仓库暴露面清点」做成 pre-commit 或 CI 检查，别等下次抓包才发现。至于已发出去的数据，客户端侧已经无能为力，只能按厂商删除承诺去追。</p>
+<p>隐私开关的意义在于它是闸门，不是装饰。一个只在模型路径上生效、在遥测路径上被 <code>authMethod === "chatgpt"</code> 一句话绕过的开关，和没装差不多。</p>""",
+"related": [("Vim modeline 负索引绕过与终端按键注入", "/blog/vim-modeline-keycode-rce-cve-2026-160591-2026/"), ("AI 桌面客户端的设备指纹与隐藏追踪", "/blog/claude-desktop-umber-finch-audit-2026/"), ("多智能体委托权限的攻击面", "/blog/delegation-attack-surface-2026/")]
+},
+{
+"slug": "blood-benchmark-methodology-audit-2027",
+"category": "tooling",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["基准测试", "性能优化", "Blood", "方法论"],
+"title": "把基准表逐项对齐：Blood 语言宣传数字的口径复核",
+"description": "2027-01-02 Hacker News 热议的 fschutt 基准审计逐项拆开 Blood 语言宣传数字：--sort path 让 ripgrep 单线程、simdjson 禁 AVX-512、只测 check 不测 build --dev、1BRC 拿 2024 年 README 对比。附可运行口径复算脚本与发布闸门。",
+"keywords": "Blood 语言 基准测试, Blood benchmark 口径复核, fschutt Blood benchmarking, 如何判断基准测试是否公平, ripgrep --sort path 单线程, simdjson AVX-512 编译选项, blood check vs build --dev, 1BRC 0.26s 1.15s, 性能宣传 如何复现 教程, 基准测试 方法论 实操, kvt vtebench 几何平均, 基准测试 发布闸门 step-by-step, 性能优化 数字口径 排查, 编译选项不一致 基准误差, 环境变量 线程数 基准对比, benchmark hygiene gate",
+"h1": "把基准表逐项对齐：Blood 语言宣传数字的口径复核",
+"summary": "<p>宣传视频里最扎眼的一行是 1BRC「0.79s vs 1.15s，Blood 不用 unsafe 就赢了 Rust 的 FAST_1BRC」。问题在于 1.15s 来自 <code>beowolx/fast_1brc</code> 2024 年 README，而该仓库现在跑 0.26s；0.79s 则找不到发布时对应的公开提交。2027-01-02，fschutt 的逐项审计登上 Hacker News（99 分），把十来个宣传数字按同一套口径重新对齐，剩下 3 项站得住。</p>",
+"body": """<p>看性能宣传有个笨办法但很有效：先找那个最不像话的数字，顺着它回去查对照对象的版本。Blood 这轮争议里，这个数字是 1BRC 的 <code>0.79s vs 1.15s</code>。据 fschutt 2027-01-02 的 gist（<code>f5004ca49686f72116dcb2ee999c2fb1</code>，Hacker News 99 分），1.15s 直接抄自 Rust 项目 <code>beowolx/fast_1brc</code> 的 2024 年 README，那个仓库眼下已经优化到 0.26s；而 Blood 的 0.79s 最接近的记录发布于 12 月 26 日，晚于 12 月 22 日的发布日，来源对不上。拿两年前的快照比今天的对手，结论自然不成立。</p>
+<p>但只盯着这一个数字就滑过去了。真正值得留存的是五类反复出现的口径错位，它们几乎覆盖了所有自测性能表的坑。</p>
+
+<h2>五个分母，五种缩水</h2>
+<p><strong>并发口径。</strong>「grep 平均比 ripgrep 快 50%」用的对照命令是 <code>ripgrep --sort path</code>。按 ripgrep 自己的文档，<code>--sort path</code> 为保证流式输出顺序稳定会强制单线程，而 <code>bgrep</code> 是多线程。对齐线程数后，目录树 <code>-j12</code> 场景是 142.9 ms 对 191.2 ms，约 1.34×，不是 1.50×；<code>-j1</code> 的 984 ms 对 1,492 ms 才接近 1.52×。而且代价没算进标题：<code>-j12</code> 峰值内存 60.1 MiB 对 12.8 MiB（4.70×），<code>-j1</code> 是 26.2 MiB 对 7.2 MiB（3.64×）。</p>
+<p><strong>编译与 API 口径。</strong>「JSON 解析快 20%」的测试里，<code>simdjson</code> 被编成 <code>-march=x86-64-v3</code> 并禁用 AVX-512，Blood 却开着 AVX-512；同时 <code>simdjson</code> 用了会分配的 convenience API，Blood 用不分配实现。修正后，<code>twitter.json ×80</code> 是 36.45 ms（simdjson）对 37.86 ms（Blood），<code>citm_catalog.json ×30</code> 是 21.60 对 21.86，两项 Blood 反而略输；<code>gsoc-2018.json ×20</code> 才 1.08×，<code>canada.json ×20</code> 靠内联浮点解析拿到 1.40×；typed twitter 上 yyjson-pool 22.73 ms 又比 Blood 的 30.34 ms 快 1.33×。</p>
+<p><strong>阶段口径。</strong>「150 万行代码一行改动 150 ms 重新检查」只测 <code>blood check</code>，不含完整构建。在 fschutt 引用的 1M 行、50 包合成工作区里，leaf body edit 的 <code>check</code> 是 78 ms 对 Cargo 541 ms（6.94×），但同一次编辑的 <code>build --dev</code> 是 9.5 s 对 Cargo 743 ms（慢 13 倍），冷 <code>--release</code> 是 62.5 s 对 41.8 s。把类型检查当成编辑—构建循环来宣传，读者会得出完全错误的预期。</p>
+<p><strong>公开依据口径。</strong>「终端引擎比 libghostty 快 60%」在 Blood 自己的 <code>bench/manifest.json</code> 里压根没有对应条目：<code>terminal</code> 标着 <code>planned</code>，计划对照的是 <code>vtebench</code> 而非 <code>libghostty</code>，PR #2251 还移除了临时 benchmark 包。唯一可查的独立数据来自 Kova 的 <code>kvt</code>：<code>kvt 0.2.0</code> 在 Ryzen 5 8600G 上跑 12 个 <code>vtebench</code> 输入，<code>blood-vt 0.106 s</code> 对 <code>libghostty-vt 1.1.0 的 0.133 s</code>，几何平均约 1.25×；<code>kvt 0.2.2</code> 缩到 0.119 s 对 0.133 s，约 1.12×。分项里 <code>light_cells</code> 126 ms 对 184 ms 确实漂亮，<code>unicode</code> 却是 111 ms 对 42 ms，慢 2.64×。</p>
+<p><strong>参照物口径。</strong>「GBA 模拟器可执行文件比自己的图标还小」之所以成立，主要因为图标做成了约 500 KB。放进真实同类比较，<code>x0cero/gba</code> 的 Rust wasm 原始 164,301 B / gzip -9 52,170 B，比 Blood Boy 的 251,624 B / 77,680 B 还小 35%。</p>
+
+<h2>把十二个宣传数字放进同一台算术机器</h2>
+<p>下面的脚本不跑任何基准，只做一件事：把公开表格里的「参照耗时 / Blood 耗时」与宣传倍数放到一起，看有几项在修正后的数据下仍然成立；同时列出五处没有对齐的口径并直接给出 <code>REFUSE</code>。它很适合放进 CI，拦住那种「表里少一列编译参数就发推」的冲动：</p>
+<pre><code>ROWS = [
+    ("kvt 0.2.0 geomean", 0.133, 0.106, 1.60),
+    ("kvt 0.2.2 geomean", 0.133, 0.119, 1.60),
+    ("kvt unicode", 42.0, 111.0, 1.60),
+    ("grep -j12 dir tree", 191.2, 142.9, 1.50),
+    ("grep -j1 dir tree", 1492.0, 984.0, 1.50),
+    ("json twitter x80", 36.45, 37.86, 1.20),
+    ("json gsoc x20", 77.29, 71.55, 1.20),
+    ("json canada x20", 49.20, 35.09, 1.20),
+    ("json typed vs yyjson", 22.73, 30.34, 1.20),
+    ("1brc vs current Rust", 0.26, 0.79, 1.46),
+    ("check leaf edit", 541.0, 78.0, 1.00),
+    ("build --dev leaf edit", 743.0, 9500.0, 1.00),
+]
+
+MISMATCHES = [
+    "thread model: ripgrep --sort path (single) vs bgrep (multi)",
+    "compile flags: simdjson -march=x86-64-v3 no AVX-512 vs Blood AVX-512",
+    "API: simdjson allocating convenience API vs zero-alloc Blood",
+    "stage: blood check 78 ms vs build --dev 9500 ms",
+    "reference version: 1BRC 2024 README 1.15 s vs current 0.26 s",
+]
+
+
+def main():
+    print("case                      claimed  actual  holds")
+    yes = 0
+    for name, ref, blood, claimed in ROWS:
+        actual = ref / blood
+        holds = actual &gt;= claimed
+        yes += int(holds)
+        print("%-25s %5.2fx  %5.2fx  %s" % (name, claimed, actual, "YES" if holds else "NO"))
+    print("claims surviving:", yes, "of", len(ROWS))
+    print("memory -j12:", round(60.1 / 12.8, 2), "x ; -j1:", round(26.2 / 7.2, 2), "x")
+    print("hygiene mismatches:", len(MISMATCHES))
+    for item in MISMATCHES:
+        print(" ", item)
+    print("gate:", "REFUSE" if MISMATCHES else "PUBLISH")
+
+
+main()</code></pre>
+<pre><code>case                      claimed  actual  holds
+kvt 0.2.0 geomean          1.60x   1.25x  NO
+kvt 0.2.2 geomean          1.60x   1.12x  NO
+kvt unicode                1.60x   0.38x  NO
+grep -j12 dir tree         1.50x   1.34x  NO
+grep -j1 dir tree          1.50x   1.52x  YES
+json twitter x80           1.20x   0.96x  NO
+json gsoc x20              1.20x   1.08x  NO
+json canada x20            1.20x   1.40x  YES
+json typed vs yyjson       1.20x   0.75x  NO
+1brc vs current Rust       1.46x   0.33x  NO
+check leaf edit            1.00x   6.94x  YES
+build --dev leaf edit      1.00x   0.08x  NO
+claims surviving: 3 of 12
+memory -j12: 4.7 x ; -j1: 3.64 x
+hygiene mismatches: 5
+  thread model: ripgrep --sort path (single) vs bgrep (multi)
+  compile flags: simdjson -march=x86-64-v3 no AVX-512 vs Blood AVX-512
+  API: simdjson allocating convenience API vs zero-alloc Blood
+  stage: blood check 78 ms vs build --dev 9500 ms
+  reference version: 1BRC 2024 README 1.15 s vs current 0.26 s
+gate: REFUSE</code></pre>
+<p>十二项里只有三项按修正后的数据还站得住：<code>grep -j1</code> 的 1.52×、<code>canada.json</code> 的 1.40×、以及本来就只声称 <code>check</code> 阶段的 6.94×。注意这里「NO」不等于「Blood 慢」，而是「按公开数字算不出宣传的那个倍数」；<code>build --dev</code> 的 0.08× 才是真正反过来的那一行。</p>
+
+<h2>什么情况下这招不管用</h2>
+<ul>
+<li>没有公开基准的数字，算术复核无能为力。<code>libghostty 快 60%</code> 和 <code>1BRC 0.79s</code> 都属于「找不到原始命令和环境」，只能标记为不可核实，不能靠重新算一遍洗白或坐实。</li>
+<li>这套脚本只核对表中数字的内部一致性，不验证硬件、编译器版本或输入语料本身。kvt 与 cocoa-xu/blood-test 仍是第三方数据，我本机既没有 <code>rg</code> 也没有 Blood 工具链，无法独立重跑那些基准。</li>
+<li>少数场景下 Blood 确实更快，且优势来自具体工程实现——压缩库重写自 Zstandard 最优解析器、<code>canada.json</code> 的内联浮点解析、<code>walkdir</code> 的系统调用优化。把「某个实现更快」直接推成「语言天然更快」，才是这份审计真正反对的跳跃。</li>
+<li>宣传表里唯一被 fschutt 认为「多少可信」的是 OpenCode TUI 从 Bun 版重写到 Blood 版：100 MB+ 降到 5 MB、打开对话快约 25×、内存少约 20×。用 LLVM 系语言重写 JavaScript CLI 拿到这种差距并不奇怪，但那也没有给出可复现命令。</li>
+</ul>
+
+<h2>给开发者的三条发布规矩</h2>
+<p>第一，任何 speedup 数字必须附上对照双方的版本号、编译 flag、线程数和输入规模，缺一项就别写进标题。第二，别把 <code>check</code>、<code>lint</code>、单文件吞吐当成端到端迭代速度，用户过的是完整 edit-build-test 循环。第三，公布快多少的同时公布内存和不支持的能力：<code>bgrep</code> 快 34% 但多吃 4.7× 内存，Blood 压缩库不支持流式压缩，这两条比「快 50%」更能决定生产选型。</p>
+<p>语言之争最后往往落到实现细节上。基准表如果连对照条件都不对齐，吵得再热闹也只是在比谁的数字抄得更晚。</p>""",
+"related": [("Agent 效率与 Harness 成本的口径拆解", "/blog/harness-tax-agent-efficiency-2026/"), ("SGLang 预填充优化里的分段账与证据边界", "/blog/sglang-prefill-354x-2026/"), ("OpenCode 弃 Electron 的启动数字拆解", "/blog/opencode-rune-electron-100x-2026/")]
+},
+
+{
 "slug": "vim-modeline-keycode-rce-cve-2026-160591-2026",
 "category": "security",
 "date": "2027-01-02",

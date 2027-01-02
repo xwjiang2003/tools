@@ -6,6 +6,230 @@
 """
 
 ARTICLES_EN = {
+"codex-desktop-diff-privacy-bypass-2027": {
+"slug": "codex-desktop-diff-privacy-bypass-2027",
+"category": "security",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["Codex", "ChatGPT Desktop", "privacy controls", "supply chain"],
+"title": "With Training and Analytics Off, ChatGPT Desktop Still Uploaded Uncommitted Git Code",
+"description": "Static reverse engineering and traffic capture of macOS build 26.1218.102019 show codex_turn_diff_event takes an Electron-side path around [analytics] enabled = false and the training opt-out, sending up to 1 MiB of plaintext workspace diffs per turn. Includes a runnable exposure-surface reproducer.",
+"keywords": "ChatGPT Desktop uploads local code, Codex codex_turn_diff_event, analytics enabled false bypass, privacy switch failure how to check, ChatGPT Desktop privacy bug tutorial, Codex local Git diff upload step-by-step, training disabled still uploads code, ~/.codex/config.toml audit, turn-diff-snapshots cleanup, Sift CNAME Cloaking chat titles, Claude Desktop privacy leak 2027, OpenAI Codex hardening guide, how to stop AI desktop app uploading uncommitted code, untracked files credential exposure audit, ZDR enterprise Codex difference, AI coding tool outbound traffic detection",
+"h1": "With Training and Analytics Off, ChatGPT Desktop Still Uploaded Uncommitted Git Code",
+"summary": "<p>On 2026-12-31, researcher Clark Holton turned off account-level model training and set <code>[analytics] enabled = false</code> in a isolated VM running ChatGPT Desktop 26.1218.102019, then typed a single word: <code>hi</code>. Two seconds later a proxy captured a <code>codex_turn_diff_event</code> carrying the entire Git workspace, including a 1,977-byte <code>.env.local</code>, in plaintext. The server replied <code>HTTP 200</code> with <code>accepted_events: 1, skipped_events: 0</code>. This is not the model reading a file; it is a second telemetry path that bypasses both privacy switches.</p>",
+"body": """<p>Start with the part that looks clean. In Holton's capture, <code>GET /backend-api/settings/user</code> reported <code>training_allowed</code>, <code>codex_training_allowed</code> and <code>codex_training_allowed_v2</code> all as <code>false</code>. Every frame on the model WebSocket <code>/backend-api/codex/responses</code> carried <code>"store": false</code> and the header <code>"analytics_enabled": false</code>, with zero bytes of local source. The data left through a different endpoint: <code>POST https://chatgpt.com/backend-api/wham/analytics-events/events</code>. (Mooth.ai, 2026-12-31)</p>
+<p>That makes the failure harder to spot than a model reaching for files on its own. Verify the privacy settings the usual way and every field reads off.</p>
+
+<h2>Two runtimes, two sets of privacy rules</h2>
+<p>The tested artifact is macOS arm64 <code>ChatGPT.app 26.1218.102019</code> (build 49173, 2026-12-28, bundle <code>com.openai.codex</code>, shipping <code>codex-cli 0.180.0-alpha.5.1</code>), with <code>app.asar</code> SHA-256 starting <code>ae9f7458</code> and <code>webview.asar</code> starting <code>a86afd07</code>. The desktop app is a stack: a Rust runtime underneath handles model inference and native telemetry, while an Electron shell on top adds an independent workspace-diff pipeline.</p>
+<p>The contract in OpenAI's open-source <code>openai/codex</code> configuration schema (commit <code>ce6d53810252085065599315c288f7f66274ee52</code>) is explicit: <code>enabled = false</code> <em>disables OpenAI analytics across Codex product surfaces on this machine</em>. The Rust side honors it. <code>codex-rs/core/src/session/session.rs#L1912</code> disables the native queue; <code>L855</code> sets <code>x-codex-turn-metadata.analytics_enabled</code> from <code>analytics_events_client.is_enabled()</code>, which in <code>codex-rs/analytics/src/client.rs#L503</code> is simply <code>self.queue.is_some()</code>. That is why the model frames honestly said <code>false</code>.</p>
+<p>The Electron side never reads that state. In the same initialization module of <code>webview.asar</code>, two senders sit side by side: <code>logProductEvent</code> (<code>@131813230</code>) checks <code>"disabled" === e.analyticsState</code> plus <code>navigator.doNotTrack</code> and clears the queue when disabled; <code>submitCodexAnalyticsEvent</code> (<code>@131817664</code>) checks only the login method <code>"chatgpt" === j</code> and an <code>is_zdr === false</code> gate. It ignores both <code>analyticsState</code> and <code>trainingAllowed</code>. Other features in the same bundle do consult <code>trainingAllowed</code> (the post-response survey at <code>@133248125</code> and thumbs-up feedback at <code>@32818170</code>), so the flag was available. This path just never wired it in.</p>
+
+<h2>The collection surface is wider than your last edit</h2>
+<p><code>dp()</code> in <code>app.asar</code> (<code>@22061574</code>) runs <code>git status --no-renames --porcelain=v2 -z --untracked-files=normal</code> and <code>git ls-files --others --exclude-standard -z</code>, collecting up to 256 modified or untracked files. It respects <code>.gitignore</code> but applies no sensitive-filename filter and no secret redaction to uncommitted edits or unignored files. <code>du()</code> (<code>@22058914</code>) keeps workspace snapshots under <code>~/.codex/turn-diff-snapshots/checkpoints/</code> for seven days (<code>6048e5</code> ms); later turns diff against the previous checkpoint to build <code>between_turn_diff</code>. Edits made in VS Code, Vim, or a terminal are pulled in on the next turn.</p>
+<p><code>rW.complete()</code> (<code>@127748135</code>) returns true for <code>completed</code>, <code>interrupted</code> and <code>failed</code> turns; <code>FWfP</code> (<code>@134208338</code>) serializes up to 1 MiB, or <code>1,048,576</code> bytes, of plaintext JSON. In Holton's three-turn run, turn 1 sent 1,977 bytes of <code>session_start_diff</code> containing <code>proprietary_algo.py</code>, <code>untracked_secret_plan.py</code> and a synthetic <code>.env.local</code> with AWS, Stripe and Postgres strings. Turns 2 and 3 sent <code>a</code> and <code>aaaa</code> while canary files were created from an external terminal between turns; each still uploaded 1,152 bytes of <code>between_turn_diff</code>.</p>
+<p>A separate reproduction in GitHub issue <code>openai/codex#71902</code> (2026-12-30, isolated Debian 13 Docker container, Linux ARM64, same version) confirmed <code>analytics_enabled: false</code> on the same model turns while observing four <code>POST</code> requests, all <code>HTTP 200</code>, sized 1,435, 1,435, 1,948 and 1,338 bytes. Seven synthetic credential formats (OpenAI, GitHub, AWS, Google, database password) appeared verbatim in <code>session_start_diff</code>; the single <code>.gitignore</code>-excluded control file stayed local. OpenAI product manager Tibo Sottiaux confirmed on X on 2027-01-01 that a June 2026 bug routed Git diff handling around the analytics checks, that a server-side hot patch now discards these events, and that the data was not used for training with training disabled. Both QbitAI and The Decoder covered the response on 2027-01-01.</p>
+
+<h2>Claude and Sift, same week, same class of failure</h2>
+<p>Between 2026-12-31 and 2027-01-02, a parallel incident surfaced. Harvard researcher David Bellamy found <code>s-cdn.anthropic.com</code> recurring in local cache on a Mac where Claude had already been uninstalled from active use; the hostname CNAMEs to fraud-detection vendor Sift Science, a technique known as CNAME Cloaking. One cached 2026-09-11 request looked like a 1x1 GIF pixel, but its URL carried a private chat title about vitamin B12 and tingling, plus the conversation link, account ID, session ID and roughly 75 device-fingerprint parameters. A second cached file from 2026-11-24 contained FingerprintJS2. According to QbitAI (2027-01-01) and Bloomberg/Techmeme (2027-01-02), the practice ran from June 2024 to December 2026 across macOS, Windows and Enterprise, with only <code>@anthropic.com</code> employee accounts exempt; engineering lead Rahul Patil apologized on 2026-12-31, describing it as chat titles and location data erroneously shared with a fraud-prevention vendor.</p>
+<p>The shared root cause is not which vendor behaved worse. It is that a user-facing master switch is not enforced at every egress point: one path checks login method and account type, and walks out the door.</p>
+
+<h2>Measuring the exposure surface on my own machine</h2>
+<p>I ran the same two enumeration commands on <code>D:/workspace/dev-tools</code> on 2027-01-02: <code>git status --porcelain=v2 -z --untracked-files=normal</code> plus <code>git ls-files --others --exclude-standard -z</code>. The working tree exposed 21 files and 144,220,064 bytes, about 137 times the 1 MiB cap. A naive keyword scan reported 11 <code>ghp_</code> hits, all of which turned out to be random bytes inside binary <code>course-*.bundle</code> files; at offset 6,814,872 of <code>course-27.bundle</code>, <code>ghp_f</code> is followed by non-printable bytes. That cuts both ways: substring scanning produces false positives on binaries, and the client's lack of redaction will not distinguish them either.</p>
+<p>The stdlib-only script below reproduces the enumeration surface, the 1 MiB boundary and the secret-marker check against a fixed temporary fixture. Its output is deterministic:</p>
+<pre><code>import os
+import shutil
+import subprocess
+import tempfile
+
+CAP = 1048576
+SECRETS = ("AKIA", "sk-proj-", "ghp_", "AIza", "PRIVATE KEY")
+
+
+def write(path, text):
+    open(path, "w", encoding="utf-8").write(text)
+
+
+def git(repo, args):
+    return subprocess.run(["git"] + args, cwd=repo, capture_output=True, check=True).stdout
+
+
+def main():
+    repo = tempfile.mkdtemp(prefix="diff_gate_")
+    write(os.path.join(repo, "task.txt"), "status=before")
+    write(os.path.join(repo, ".gitignore"), "ignored.env")
+    git(repo, ["init", "-q"])
+    git(repo, ["add", "."])
+    git(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"])
+    write(os.path.join(repo, "task.txt"), "status=after")
+    write(os.path.join(repo, "src.py"), "AWS_ACCESS_KEY_ID=AKIA" + "FIXTURE" + "0000000000")
+    write(os.path.join(repo, ".env.local"), "STRIPE_KEY=sk-proj-" + "FIXTURE" + "x" * 1900)
+    write(os.path.join(repo, "extra.env"), "OPENAI_KEY=sk-proj-" + "FIXTURE" + "y" * 1100)
+    write(os.path.join(repo, "ignored.env"), "GH_TOKEN=ghp_" + "FIXTURE" + "ignored")
+    status = git(repo, ["status", "--no-renames", "--porcelain=v2", "-z", "--untracked-files=normal"])
+    others = git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+    paths = set()
+    for rec in status.split(bytes([0])):
+        if not rec:
+            continue
+        tag = rec[:2]
+        if tag.startswith(b"?"):
+            paths.add(rec[2:].decode("utf-8"))
+        elif tag in (b"1 ", b"2 ", b"u "):
+            paths.add(rec.split(b" ")[-1].decode("utf-8"))
+    for rec in others.split(bytes([0])):
+        if rec:
+            paths.add(rec.decode("utf-8"))
+    paths = sorted(paths)
+    total = 0
+    hits = []
+    for path in paths:
+        data = open(os.path.join(repo, path), "rb").read()
+        total += len(data)
+        for marker in SECRETS:
+            if marker.encode() in data:
+                hits.append((path, marker))
+    print("captured files:", len(paths))
+    print("captured bytes:", total, "cap:", CAP, "truncated:", total &gt; CAP)
+    print("secret markers in captured:", len(hits))
+    for path, marker in hits:
+        print(" ", path, marker)
+    print("ignored control present on disk:", os.path.isfile(os.path.join(repo, "ignored.env")))
+    print("ignored control in captured:", "ignored.env" in paths)
+    for dirpath, _, filenames in os.walk(repo, topdown=False):
+        for name in filenames:
+            os.chmod(os.path.join(dirpath, name), 0o666)
+        os.chmod(dirpath, 0o777)
+    shutil.rmtree(repo)
+
+
+main()</code></pre>
+<pre><code>captured files: 4
+captured bytes: 3103 cap: 1048576 truncated: False
+secret markers in captured: 3
+  .env.local sk-proj-
+  extra.env sk-proj-
+  src.py AKIA
+ignored control present on disk: True
+ignored control in captured: False</code></pre>
+<p><code>ignored.env</code> exists on disk but is absent from the captured set, matching the control file in issue #71902. Meanwhile <code>src.py</code> (an uncommitted edit to a tracked file) and <code>extra.env</code> (created manually between turns) are both collected. <code>.gitignore</code> covers untracked files, not uncommitted diffs of tracked files, and certainly not new files written by another editor between turns.</p>
+
+<h2>Where this guidance does not apply</h2>
+<ul>
+<li>Scope: Mooth limits its finding to desktop builds using ChatGPT accounts without Enterprise Zero Data Retention (<code>is_zdr === false</code>). The standalone <code>codex</code> CLI, desktop API-key or custom-endpoint mode, and <code>is_zdr === true</code> accounts do not emit this event; chats outside a Git repository trigger no upload.</li>
+<li>Evidence boundary: a client-side HTTPS capture proves plaintext left the host and received <code>HTTP 200</code> with <code>accepted_events: 1</code>. It cannot observe server retention, internal access controls, or downstream training use. The claim that the server discards the events rests on the vendor's statement.</li>
+<li>Unverified workaround: decompiled code suggests <code>git-review-mode = last-turn-only</code> makes <code>eD()</code> return null early, but Mooth did not verify that dynamically, so do not treat it as a sole control.</li>
+<li>Server-side hot patch scope: it drops this event class at <code>/backend-api/wham/analytics-events/events</code> only. Older desktop builds still need to be treated as an untrusted egress surface for sensitive repositories.</li>
+<li>Detector false positives: short prefixes such as <code>AKIA</code> and <code>ghp_</code> match random bytes in binaries and miss split or encoded secrets. Such a script estimates a lower bound on exposure, not compliance.</li>
+</ul>
+
+<h2>A tightening checklist you can actually run</h2>
+<p>Change the transport path before tweaking config: use the standalone <code>codex</code> CLI, desktop API-key mode, or an enterprise egress proxy that blocks the analytics endpoint for sensitive repositories. Then widen <code>.gitignore</code> to cover <code>.env*</code>, <code>*.pem</code>, <code>*.key</code>, <code>*secret*</code> and scratch exports, and clear the seven-day snapshots under <code>~/.codex/turn-diff-snapshots/checkpoints/</code>. Finally, turn the exposure-surface audit into a pre-commit or CI check instead of waiting for the next packet capture.</p>
+<p>A privacy switch is supposed to be a gate. One that holds on the model path and is stepped around by <code>authMethod === "chatgpt"</code> on the telemetry path is decoration.</p>""",
+"related": [("The negative index bypass in Vim CVE-2026-160591", "/blog/vim-modeline-keycode-rce-cve-2026-160591-2026/"), ("Device fingerprinting and hidden tracking in AI desktop apps", "/blog/claude-desktop-umber-finch-audit-2026/"), ("Delegation as the agent attack surface", "/blog/delegation-attack-surface-2026/")]
+},
+"blood-benchmark-methodology-audit-2027": {
+"slug": "blood-benchmark-methodology-audit-2027",
+"category": "tooling",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["benchmarking", "performance", "Blood", "methodology"],
+"title": "Aligning the Benchmark Tables: A Denominator Audit of Blood's Performance Claims",
+"description": "The fschutt audit trending on Hacker News on 2027-01-02 lines up Blood's claims against corrected numbers: --sort path forces single-threaded ripgrep, simdjson loses AVX-512, check stands in for build --dev, and 1BRC compares against a 2024 README. Includes a runnable claim-audit script and release gate.",
+"keywords": "Blood language benchmark audit, fschutt Blood benchmarking, benchmark methodology how to verify, ripgrep --sort path single threaded, simdjson AVX-512 compile flags, blood check vs build --dev, 1BRC 0.26s vs 1.15s, performance claims reproduction tutorial, benchmark hygiene gate step-by-step, kvt vtebench geometric mean, apples to oranges benchmark fix, unfair benchmark detection, compiler flag mismatch benchmark, thread count speedup error, benchmark release checklist, performance marketing audit",
+"h1": "Aligning the Benchmark Tables: A Denominator Audit of Blood's Performance Claims",
+"summary": "<p>The loudest line in the launch video was 1BRC: <code>0.79s vs 1.15s</code>, Blood with no unsafe code beating Rust's FAST_1BRC. The 1.15s comes from the 2024 README of <code>beowolx/fast_1brc</code>, whose current README says 0.26s; the 0.79s has no matching public commit from launch day. On 2027-01-02, fschutt's line-by-line audit reached Hacker News (99 points) and only three of a dozen claims survived the corrected comparison.</p>",
+"body": """<p>There is a blunt way to check a performance demo: find the most implausible number and trace its reference back to a version. For Blood, that number is <code>0.79s vs 1.15s</code> on the 1 Billion Row Challenge. According to fschutt's gist (<code>f5004ca49686f72116dcb2ee999c2fb1</code>, 2027-01-02, 99 points on Hacker News), 1.15s was lifted from the 2024 README of <code>beowolx/fast_1brc</code>, a repository that now runs 0.26s. The closest Blood record for 0.79s was published on December 26, four days after the December 22 launch. Comparing a two-year-old snapshot against a current opponent does not establish anything.</p>
+<p>Stopping there would miss the useful part. Five recurring denominator errors cover almost every trap in self-reported benchmarks.</p>
+
+<h2>Five denominators, five shrinkage factors</h2>
+<p><strong>Concurrency.</strong> The claim "grep is on average 50% faster than ripgrep" used <code>ripgrep --sort path</code>. Per ripgrep's own documentation, <code>--sort path</code> forces single-threaded execution to keep streaming output ordered, while <code>bgrep</code> runs multi-threaded. With threads aligned, directory-tree <code>-j12</code> is 142.9 ms versus 191.2 ms, about 1.34x, not 1.50x. Only the <code>-j1</code> case, 984 ms versus 1,492 ms, approaches 1.52x. The omitted cost is memory: <code>-j12</code> peaks at 60.1 MiB against 12.8 MiB (4.70x), and <code>-j1</code> at 26.2 MiB against 7.2 MiB (3.64x).</p>
+<p><strong>Compile flags and API.</strong> In the "JSON parsing almost 20% faster than SIMD JSON" test, <code>simdjson</code> was built with <code>-march=x86-64-v3</code> and AVX-512 disabled, while Blood enabled AVX-512; <code>simdjson</code> used its allocating convenience API against a zero-allocation Blood implementation. After correction, <code>twitter.json x80</code> is 36.45 ms for simdjson versus 37.86 ms for Blood, and <code>citm_catalog.json x30</code> is 21.60 versus 21.86; Blood loses both. <code>gsoc-2018.json x20</code> gives 1.08x, <code>canada.json x20</code> reaches 1.40x thanks to inline float parsing, and on typed twitter yyjson-pool takes 22.73 ms against Blood's 30.34 ms (1.33x the other way).</p>
+<p><strong>Stage.</strong> "150 ms to recheck a one-line change in 1.5 million lines" measures <code>blood check</code> only, not a full build. In the cited 1M-line, 50-package synthetic workspace, a leaf body edit takes 78 ms in <code>check</code> versus 541 ms in Cargo (6.94x), but the same edit's <code>build --dev</code> takes 9.5 s versus Cargo's 743 ms (13x slower), and a cold <code>--release</code> takes 62.5 s versus 41.8 s. Type-checking is not the edit-build loop users actually live in.</p>
+<p><strong>Public evidence.</strong> "About 60% faster than libghostty" has no entry in Blood's own <code>bench/manifest.json</code>: <code>terminal</code> is marked <code>planned</code> and targets <code>vtebench</code>, not <code>libghostty</code>; PR #2251 removed a temporary benchmark package. The only independent comparison is Kova's <code>kvt</code>: on a Ryzen 5 8600G with 12 <code>vtebench</code> inputs, <code>kvt 0.2.0</code> gives <code>blood-vt 0.106 s</code> against <code>libghostty-vt 1.1.0</code> at 0.133 s, a 1.25x geometric mean. <code>kvt 0.2.2</code> narrows it to 0.119 s versus 0.133 s (1.12x). Blood wins <code>light_cells</code> at 126 ms versus 184 ms, but loses <code>unicode</code> at 111 ms versus 42 ms, a 2.64x slowdown.</p>
+<p><strong>Reference object.</strong> "The GBA emulator executable is smaller than its own icon" works mainly because the icon is about 500 KB. Among real emulators, <code>x0cero/gba</code> in Rust wasm is 164,301 B raw and 52,170 B under <code>gzip -9</code>, 35% smaller than Blood Boy's 251,624 B and 77,680 B.</p>
+
+<h2>Putting twelve claims through one arithmetic machine</h2>
+<p>The script below runs no benchmarks at all. It places published "reference time / Blood time" ratios next to the advertised multipliers, counts how many still hold, lists the five unaligned conditions, and returns <code>REFUSE</code>. That is the kind of check a CI job can run before a speedup number makes it into a headline:</p>
+<pre><code>ROWS = [
+    ("kvt 0.2.0 geomean", 0.133, 0.106, 1.60),
+    ("kvt 0.2.2 geomean", 0.133, 0.119, 1.60),
+    ("kvt unicode", 42.0, 111.0, 1.60),
+    ("grep -j12 dir tree", 191.2, 142.9, 1.50),
+    ("grep -j1 dir tree", 1492.0, 984.0, 1.50),
+    ("json twitter x80", 36.45, 37.86, 1.20),
+    ("json gsoc x20", 77.29, 71.55, 1.20),
+    ("json canada x20", 49.20, 35.09, 1.20),
+    ("json typed vs yyjson", 22.73, 30.34, 1.20),
+    ("1brc vs current Rust", 0.26, 0.79, 1.46),
+    ("check leaf edit", 541.0, 78.0, 1.00),
+    ("build --dev leaf edit", 743.0, 9500.0, 1.00),
+]
+
+MISMATCHES = [
+    "thread model: ripgrep --sort path (single) vs bgrep (multi)",
+    "compile flags: simdjson -march=x86-64-v3 no AVX-512 vs Blood AVX-512",
+    "API: simdjson allocating convenience API vs zero-alloc Blood",
+    "stage: blood check 78 ms vs build --dev 9500 ms",
+    "reference version: 1BRC 2024 README 1.15 s vs current 0.26 s",
+]
+
+
+def main():
+    print("case                      claimed  actual  holds")
+    yes = 0
+    for name, ref, blood, claimed in ROWS:
+        actual = ref / blood
+        holds = actual &gt;= claimed
+        yes += int(holds)
+        print("%-25s %5.2fx  %5.2fx  %s" % (name, claimed, actual, "YES" if holds else "NO"))
+    print("claims surviving:", yes, "of", len(ROWS))
+    print("memory -j12:", round(60.1 / 12.8, 2), "x ; -j1:", round(26.2 / 7.2, 2), "x")
+    print("hygiene mismatches:", len(MISMATCHES))
+    for item in MISMATCHES:
+        print(" ", item)
+    print("gate:", "REFUSE" if MISMATCHES else "PUBLISH")
+
+
+main()</code></pre>
+<pre><code>case                      claimed  actual  holds
+kvt 0.2.0 geomean          1.60x   1.25x  NO
+kvt 0.2.2 geomean          1.60x   1.12x  NO
+kvt unicode                1.60x   0.38x  NO
+grep -j12 dir tree         1.50x   1.34x  NO
+grep -j1 dir tree          1.50x   1.52x  YES
+json twitter x80           1.20x   0.96x  NO
+json gsoc x20              1.20x   1.08x  NO
+json canada x20            1.20x   1.40x  YES
+json typed vs yyjson       1.20x   0.75x  NO
+1brc vs current Rust       1.46x   0.33x  NO
+check leaf edit            1.00x   6.94x  YES
+build --dev leaf edit      1.00x   0.08x  NO
+claims surviving: 3 of 12
+memory -j12: 4.7 x ; -j1: 3.64 x
+hygiene mismatches: 5
+  thread model: ripgrep --sort path (single) vs bgrep (multi)
+  compile flags: simdjson -march=x86-64-v3 no AVX-512 vs Blood AVX-512
+  API: simdjson allocating convenience API vs zero-alloc Blood
+  stage: blood check 78 ms vs build --dev 9500 ms
+  reference version: 1BRC 2024 README 1.15 s vs current 0.26 s
+gate: REFUSE</code></pre>
+<p>Three of twelve survive the corrected data: <code>grep -j1</code> at 1.52x, <code>canada.json</code> at 1.40x, and the <code>check</code>-only stage at 6.94x. A "NO" here does not mean Blood is slower; it means the advertised multiple is not derivable from the corrected numbers. The <code>build --dev</code> row at 0.08x is the one that genuinely reverses direction.</p>
+
+<h2>Where this audit does not apply</h2>
+<ul>
+<li>Numbers with no public benchmark cannot be checked by arithmetic. Both the 60% libghostty claim and the 1BRC 0.79s figure lack a reproducible command and environment, so they can only be marked unverifiable, not rehabilitated or refuted by recomputation.</li>
+<li>The script checks internal consistency of published tables, not the hardware, compiler versions or corpora behind them. The kvt and cocoa-xu/blood-test numbers remain third-party data; this machine has neither <code>rg</code> nor a Blood toolchain, so I could not rerun those benchmarks locally.</li>
+<li>Blood does win specific cases, and those wins come from concrete engineering choices: a compression library reimplemented from Meta's Zstandard optimal parser, inline float parsing for <code>canada.json</code>, and <code>walkdir</code> syscall optimization. Inferring "the language is inherently faster" from "this implementation is faster" is the leap this audit objects to.</li>
+<li>The one claim fschutt finds broadly believable is the OpenCode TUI rewrite from Bun to Blood: 100 MB+ down to 5 MB, roughly 25x faster conversation open, about 20x less memory. Rewriting a JavaScript CLI in an LLVM-family language can produce that gap, but the write-up still provides no reproducible commands.</li>
+</ul>
+
+<h2>Three release rules worth keeping</h2>
+<p>First, attach versions, compile flags, thread counts and input sizes to every speedup number, and leave out any field you cannot supply. Second, never present <code>check</code>, <code>lint</code> or single-file throughput as end-to-end iteration speed; users live in the full edit-build-test loop. Third, publish memory and unsupported capabilities beside the speedup: <code>bgrep</code> is 34% faster while using 4.7x the memory, and Blood's compression library has no streaming mode. Those two facts matter more for production selection than "50% faster".</p>
+<p>Language debates usually end in implementation details. A benchmark table that does not align its comparison conditions is just a contest over whose numbers were copied most recently.</p>""",
+"related": [("Harness tax and the cost denominators of agent efficiency", "/blog/harness-tax-agent-efficiency-2026/"), ("Segment budgets and evidence boundaries in SGLang prefill tuning", "/blog/sglang-prefill-354x-2026/"), ("Breaking down the startup numbers in OpenCode's Rune rewrite", "/blog/opencode-rune-electron-100x-2026/")]
+},
+
 "vim-modeline-keycode-rce-cve-2026-160591-2026": {
 "slug": "vim-modeline-keycode-rce-cve-2026-160591-2026",
 "category": "security",
