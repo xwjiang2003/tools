@@ -50,6 +50,220 @@ def category_label(slug, lang):
 
 ARTICLES = [
 {
+"slug": "vim-modeline-keycode-rce-cve-2026-160591-2026",
+"category": "security",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["Vim", "CVE-2026-160591", "modeline", "命令执行"],
+"title": "打开一个 README 就能执行命令：Vim CVE-2026-160591 的负索引绕过与自查",
+"description": "Vim 9.2.1608 修复的 CVE-2026-160591 让 modeline 通过负索引键码绕过 modelinestrict 与 sandbox，把终端应答变成按键执行任意命令。附两行补丁源码剖析、本机未修复实测与可运行 vim_gate.py。",
+"keywords": "Vim CVE-2026-160591, GHSA-f7c2-f595-5frh, Vim modeline 命令执行, Vim 9.2.1608 如何修复, modelinestrict 绕过, Vim sandbox 漏洞, vim 打开任意文件执行任意命令, t_xx 键码注入, 终端应答 按键注入, CVE-2026-160591 如何自查, vim 安全补丁 教程, vimrc 安全配置 实操, Vim modeline 漏洞 复现, vim tags sandbox 逃逸, Vim RCE 修复 step-by-step, vim 9.1 backport 补丁核对, Linux 编辑器 安全加固",
+"h1": "打开一个 README 就能执行命令：Vim CVE-2026-160591 的负索引绕过与自查",
+"summary": "<p>一条普通的 <code>vim: set ...</code> modeline，在 Vim 9.2.1608 之前可以改写终端键码，让终端自己回过来的光标位置报告变成按键序列，从而以打开者的权限执行文件作者指定的命令。2026-12-27 公布的 GHSA-f7c2-f595-5frh（CVE-2026-160591，CVSS 8.5）于 2027-01-02 登上 Hacker News 首页。我在自己服务器上跑了两个无害探针，确认它确实还没打补丁——而且发行版的版本号会让单纯的版本比较失灵。</p>",
+"body": """<p>先在真机上给一个不带猜测的结论。2027-01-02，我在 devtools.help 的 Ubuntu 服务器上用 <code>vim -Nu NONE -es</code> 跑了两个只改键码、不执行任何命令的探针：一个是 <code>sandbox set &lt;F9&gt;=Zqxj</code>，返回 <code>SANDBOX: ALLOWED (unpatched)</code>；另一个是把 <code>vim: set &lt;F9&gt;=Zqxj:</code> 放进临时文本再打开，返回 <code>MODELINE: ALLOWED (unpatched)</code>。同一台机器的 <code>vim --version</code> 是 <code>VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Dec 16 2026 01:39:14)</code>，<code>Included patches: 1-948, 950-2141</code>。补丁号 2141 看起来比 1608 大，但行为探针说它没修。</p>
+<p>这条漏洞值得单独拆开看，不是又一个「打开恶意文件会出事」的泛泛警告：它的绕过点是一处类型假设，<code>modelinestrict</code> 这道专门防 modeline 的闸门对它完全无效，连给 tags 文件用的 <code>sandbox</code> 也一起漏。</p>
+
+<h2>两行补丁，和一个负数下标</h2>
+<p>据 Vim 项目 2026-12-27 发布的安全公告 GHSA-f7c2-f595-5frh（CVE-2026-160591，报告者 raster0x2a，公告注明提交时借助了 AI），问题出在 <code>src/option.c</code> 的 <code>validate_opt_idx()</code>。同日提交 <code>d94aed7</code>（patch 9.2.1608）改了 3 个文件、22 行新增 / 2 行删除，核心只有两处条件判断：</p>
+<ul>
+<li>modeline 分支：<code>if (opt_idx &lt; 0 || (flags &amp; (P_SECURE | P_NO_ML)))</code> → <code>e_not_allowed_in_modeline</code>（E520）</li>
+<li>sandbox 分支：<code>if (sandbox != 0 &amp;&amp; (opt_idx &lt; 0 || (flags &amp; P_SECURE)))</code> → <code>e_not_allowed_in_sandbox</code>（E48）</li>
+</ul>
+<p>为什么原来是 <code>if (flags &amp; (P_SECURE | P_NO_ML))</code>？因为常规选项都有非负的 <code>opt_idx</code> 和对应的选项标志位，敏感选项会被打上 <code>P_SECURE</code> 或 <code>P_NO_ML</code>，<code>modelinestrict</code> 白名单也只对非负下标生效。但终端键码选项（<code>t_xx</code> 或 <code>&lt;key&gt;</code> 名字）的 <code>opt_idx</code> 是负数，它压根不带这些标志位，于是两个位运算都得到 0：modeline 检查和 sandbox 检查被同时跳过。这还与 <code>:help :set-termcap</code> 里「<code>t_xx</code> 不能从 modeline 或 sandbox 设置」的文档直接矛盾。</p>
+<p>补丁附带的回归测试 <code>Test_modeline_keycode</code> 也把这一点写得很直白：写入含 <code>vim: set &lt;F9&gt;=Zqxj:</code> 的文件后打开，期望抛 E520；<code>sandbox set &lt;F9&gt;=Zqxj</code> 期望抛 E48。</p>
+
+<h2>终端自己送来的按键，为什么比键盘更危险</h2>
+<p>普通 modeline 漏洞通常需要诱导用户按下一个键；这次不需要。终端 Vim 启动时会向终端发光标位置请求，终端按协议自己回一段形如 <code>Esc [ 行 ; 列 R</code> 的应答字节。如果文件里的 modeline 能改写键码映射，就可以把这段应答中的字节解释成用户「按下」的字符序列——公告给出的例子是拼出 <code>Y@"</code>：先 yank 文件里的一行，再用 <code>@</code> 执行寄存器内容。打开文件这个动作本身，就足以触发一串由文件作者编排的按键。</p>
+<p>攻击面不止启动瞬间。公告还提到运行中的焦点报告应答（focus reporting），以及另一条更隐蔽的路径：通过 sandbox 的同一个缺口，即使设置了 <code>nomodeline</code>，tags 文件里的命令也能被触发。公告列出的利用条件是 Unix 类系统上的终端 Vim、终端会回答光标位置请求、非 root 用户的默认 <code>modeline</code> 开启、受害者打开该文件；GUI 版本不受影响。CVSS v4 给到 8.5（<code>AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N</code>），用户交互被标为 Passive，对应「只要打开」这个特征。</p>
+<p>2027-01-02 该公告以 116 分、29 条评论出现在 Hacker News 首页。评论区最实在的一条提醒是：别把它当成只在 GitHub 上打开陌生仓库才有的风险，README、Makefile、日志、别人发来的配置文件，任何带文本的文件名都能携带 modeline。</p>
+
+<h2>什么情况下这招不管用，以及哪些「防护」其实不管用</h2>
+<p>先把边界说清楚，免得过度反应：gVim 等 GUI 版本不在影响范围；终端不回答光标位置请求时不走这条触发链；root 默认关闭 modeline（普通用户默认开启）。</p>
+<p>更容易踩错的是三个常见缓解手段。<code>modelinestrict</code> 只收紧非负下标选项的白名单，对负下标的键码毫无作用，所以「已经开了 modelinestrict」不是理由。只设 <code>set nomodeline</code> 能挡住 modeline 这条路，却按公告所述挡不住 tags 文件走 sandbox 的那条路。最坑的是版本号核对：Ubuntu/Debian 的 <code>Included patches: 1-948, 950-2141</code> 用区间表示 9.1 分支上打过的补丁，直接把末段数字 2141 和 1608 比会得出「已修」的错误结论。</p>
+<p>因此我给本机用的是行为探针，不是版本断言：<code>vim -Nu NONE -es -S probe.vim</code> 里用 <code>try / catch</code> 包住 <code>sandbox set &lt;F9&gt;=Zqxj</code>，把 <code>v:exception</code> 写进临时文件；补丁到位应该看到 E48，看到 <code>ALLOWED</code> 就是没修。这台服务器还给了第四个现场证据：尝试 <code>set nomodelinestrict</code> 直接报 <code>Vim(set):E518: Unknown option: nomodelinestrict</code>，说明 9.1.2141 连这个选项都不存在，把「开 modelinestrict」写进加固脚本只会报错。</p>
+
+<h2>可运行自查：决策表 + 版本解析 + modeline 扫描</h2>
+<p>下面这段 <code>vim_gate.py</code> 只用标准库，复现了补丁前后 <code>validate_opt_idx()</code> 两条分支的决策差异，顺带演示解析发行版补丁区间时该取连字符后的最后一段，并扫出目录里带键码设置的 modeline 行。它不打开任何可疑文件，也不会触发终端应答：</p>
+<pre><code>PATCHED = (9, 2, 1608)
+
+CASES = [
+    ("set ts=4", 8, "P_NONE", True, False),
+    ("set exrc", 9, "P_SECURE", True, False),
+    ("set &lt;F9&gt;=Zqxj", -1, "KEYCODE", True, False),
+    ("set t_F9=Zqxj", -1, "KEYCODE", True, False),
+    ("set &lt;F9&gt;=Zqxj (sandbox)", -1, "KEYCODE", False, True),
+    ("set ts=4 (sandbox)", 8, "P_NONE", False, True),
+]
+
+
+def validate(opt_idx, flags, in_modeline, in_sandbox, patched):
+    if in_modeline:
+        if (opt_idx &lt; 0 if patched else False) or flags in ("P_SECURE", "P_NO_ML"):
+            return "REJECT", "E520"
+    if in_sandbox:
+        if (opt_idx &lt; 0 if patched else False) or flags == "P_SECURE":
+            return "REJECT", "E48"
+    return "ALLOW", "-"
+
+
+def parse_vim_version(text):
+    head = text.split("Vi IMproved ")
+    if len(head) &lt; 2:
+        return None
+    nums = head[1].split(" ")[0].split(".")
+    tail = text.split("Included patches: ")
+    if len(tail) &lt; 2:
+        return (int(nums[0]), int(nums[1]), 0)
+    last = tail[1].split(",")[-1].strip().split(" ")[0].split("-")[-1]
+    return (int(nums[0]), int(nums[1]), int(last))
+
+
+def version_gate(ver):
+    if ver is None:
+        return "UNKNOWN"
+    return "PATCHED" if ver &gt;= PATCHED else "CHECK_BACKPORT"
+
+
+print("case                        pre-9.2.1608   v9.2.1608")
+for name, idx, flags, ml, sb in CASES:
+    a = validate(idx, flags, ml, sb, False)[0]
+    b = validate(idx, flags, ml, sb, True)[0]
+    print("{:&lt;27} {:&lt;14} {}".format(name, a, b))
+
+sample = "VIM - Vi IMproved 9.1 (2024 Jan 02)" + chr(10) + "Included patches: 1-948, 950-2141"
+ver = parse_vim_version(sample)
+print("parsed version:", ver, "gate:", version_gate(ver))
+
+fixture = [
+    "README.md: vim: set ts=4 sw=4:",
+    "notes.txt: vim: set &lt;F9&gt;=Zqxj:",
+    "Makefile: vim: set t_F9=Zqxj:",
+    "plain.txt: hello world",
+]
+hits = [line for line in fixture if ": vim:" in line and "=" in line and ("&lt;" in line or "t_" in line)]
+print("modeline keycode hits:", len(hits))
+for h in hits:
+    print("  FLAG", h)</code></pre>
+<p>预期输出：</p>
+<pre><code>case                        pre-9.2.1608   v9.2.1608
+set ts=4                    ALLOW          ALLOW
+set exrc                    REJECT         REJECT
+set &lt;F9&gt;=Zqxj               ALLOW          REJECT
+set t_F9=Zqxj               ALLOW          REJECT
+set &lt;F9&gt;=Zqxj (sandbox)     ALLOW          REJECT
+set ts=4 (sandbox)          ALLOW          ALLOW
+parsed version: (9, 1, 2141) gate: CHECK_BACKPORT
+modeline keycode hits: 2
+  FLAG notes.txt: vim: set &lt;F9&gt;=Zqxj:
+  FLAG Makefile: vim: set t_F9=Zqxj:</code></pre>
+<p>输出里 <code>set &lt;F9&gt;=Zqxj</code> 与 <code>set t_F9=Zqxj</code> 两行从 ALLOW 变成 REJECT，而普通 <code>ts=4</code> 与 <code>exrc</code> 两行前后一致，正好对应两行补丁的作用域。<code>parsed version: (9, 1, 2141) gate: CHECK_BACKPORT</code> 也点明了发行版分支不能靠元组大小拍板。</p>
+
+<h2>落地清单</h2>
+<ul>
+<li>终端 Vim 升到 <code>v9.2.1608</code> 及以上；发行版没有该版本时，先查发行版安全公告是否 backport，再用上面的行为探针验一次。</li>
+<li>在需要打开外来文件的机器上，<code>vimrc</code> 加 <code>set nomodeline</code> 与 <code>set modelines=0</code>，并把 <code>modeline</code> 视为「和自动执行宏同级」的功能而不是编辑器便利项。</li>
+<li>别把 <code>modelinestrict</code> 当成本次漏洞的修复；对不可信仓库的 tags 文件同样保持隔离，必要时在容器或受限用户下打开陌生源码。</li>
+<li>批量清点脚本里不要把「server 打开过陌生文件」当成唯一入口，CI 里跑 <code>vim -es</code> 处理外部文本同样值得加 <code>-Nu NONE</code> 与 <code>nomodeline</code>。</li>
+</ul>
+<p>一句话收尾：这类漏洞的可怕之处不在命令本身，而在校验函数把一个「负数下标」当成了「没有标志位」，于是两道本该拦住的门同时放行。</p>""",
+"related": [("anacron 后门藏在一行报错文案里", "/blog/anacron-backdoor-cve-2026-159651-2026/"), ("打开一个文件夹就中招：AI IDE 的补丁时差", "/blog/cve-2026-70094-ai-ide-zero-click-rce-2026/"), ("升级 OpenSSH 10.7 后的版本与配置自查账本", "/blog/openssh-107-controlpath-incompatible-2026/")]
+},
+{
+"slug": "localhost-subdomains-rfc6761-secure-context-2027",
+"category": "tooling",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["localhost", "RFC 6761", "安全上下文", "本地开发"],
+"title": "本地多开端口就串 Cookie：*.localhost 自动子域名到底谁在解析，哪里会失效",
+"description": "2027-01-01 的 *.localhost 热帖背后是 RFC 6761 第 6.3 节与 W3C 安全上下文规则；在 Windows 11 与 Ubuntu 上实测解析差异，给出 Cookie 按 host 不按端口的复现脚本和 Caddy 路由配置，并列出 OAuth、公共 DNS、非浏览器客户端的失效边界。",
+"keywords": "localhost 子域名, *.localhost 自动解析, anything.localhost, RFC 6761 第 6.3 节, localhost 安全上下文, secure context localhost, 本地多服务 Cookie 串扰, Cookie 不按端口隔离, 如何配置本地多域名, 如何避免 Cookie 冲突, localhost subdomains tutorial, how to use localhost subdomains, how to fix cookie collision localhost, Caddy localhost 反向代理 实操, systemd-resolved localhost 解析, 127.0.0.0/8 本地多 IP, step-by-step 本地开发环境, OAuth localhost 回调 替代, DNS rebinding localhost 拦截",
+"h1": "本地多开端口就串 Cookie：*.localhost 自动子域名到底谁在解析，哪里会失效",
+"summary": "<p>Michal Charemza 在 2027-01-01 发了句很短的感慨：这些年改 <code>/etc/hosts</code> 都是白改，<code>anything.localhost</code> 自动解析到回环地址。帖子 2027-01-02 拿到 Hacker News 888 分。规则其实 2013 年就写在 RFC 6761 第 6.3 节里，真正值得讲的是两件事：它解决的是 host 隔离而不是端口映射，以及「谁在解析」在两台机器上就可能给出完全不同的地址族。</p>",
+"body": """<p>先摆两台机器的实测数据。用同一段 Python <code>socket.getaddrinfo(host, 80)</code> 查三个名字：</p>
+<ul>
+<li>Windows 11：<code>localhost</code> → <code>127.0.0.1,::1</code>；<code>anything.localhost</code> → <code>127.0.0.1</code>；<code>many.nested.subdomains.localhost</code> → <code>127.0.0.1</code>。</li>
+<li>Ubuntu（16.176.50.187）：<code>localhost</code> → <code>127.0.0.1</code>；<code>anything.localhost</code> → <code>127.0.0.1,::1</code>；<code>many.nested.subdomains.localhost</code> → <code>127.0.0.1,::1</code>。</li>
+</ul>
+<p>更值得注意的是 Ubuntu 那台：<code>/etc/hosts</code> 里只有一行 <code>127.0.0.1 localhost</code>，没有 <code>anything.localhost</code>，<code>getent hosts anything.localhost</code> 却返回 <code>::1 anything.localhost</code>。也就是说，这些子域名既不是 hosts 文件加的，也不是浏览器内部私有的——解析器自己就能给出来，但两台机器连「<code>localhost</code> 本身该返回几个地址族」都不一致。</p>
+
+<h2>规范怎么说：RFC 6761 与 W3C 的两层约定</h2>
+<p>RFC 6761（2013 年）第 6.3 节写的是 <code>localhost.</code> 以及落在 <code>.localhost.</code> 内的任何名字：名称解析 API 与库 SHOULD 把它们当特殊名字，地址查询返回对应回环地址，其它查询类型返回否定响应，并且 SHOULD NOT 把查询发往缓存 DNS 服务器；缓存与权威 DNS 服务器 SHOULD 直接给回环结果而不去查 NS；注册机构 MUST NOT 把这类名字分配给任何人。后缀「任何层级」是原文自带的，<code>many.nested.subdomains.localhost</code> 并非浏览器偷偷开的例外。</p>
+<p>第二层是浏览器对安全上下文（secure context）的判定。W3C Secure Contexts 第 3.1 节算法步骤 4 先看 host 是否落在 <code>127.0.0.0/8</code> 或 <code>::1/128</code>，步骤 5 再看用户代理是否遵守 <code>let-localhost-be-localhost</code> 的名称解析规则，若遵守且 host 是 <code>localhost</code> / <code>localhost.</code> 或以 <code>.localhost</code> / <code>.localhost.</code> 结尾，就返回 Potentially Trustworthy。于是 <code>http://app.localhost:3000</code> 在支持的浏览器里能用 <code>crypto.subtle</code>、剪贴板等要求安全上下文的 API，不必先折腾 TLS 证书。这一条还明确写了端口不影响判断。</p>
+<p>但同一份规范的 §5.2 自己泼了冷水：解析器常常忽略 RFC 6761 的 SHOULD，某些情况下仍会把 localhost 发到网络上解析，所以用户代理「当且仅当」自己确保 localhost 永不解析到非回环地址时，才可以把这类名字视为可信来源。这也是为什么不能把「RFC 写了」等同于「所有工具都能跑」。</p>
+
+<h2>为什么它解决的是 Cookie，不是端口</h2>
+<p>Hacker News 讨论里最有用的一个点是：<code>http://localhost:3000</code> 和 <code>http://localhost:4000</code> 跑两个本地服务时，Cookie 会串。RFC 6265 的 Cookie 作用域看 host、path、secure，不看端口；两个 URL 的 host 都是 <code>localhost</code>，同名 <code>token</code> 会互相覆盖，或者被发到另一个应用。有人举了个真实事故：某交换机管理页从 <code>Cookie</code> 头里取第一个 <code>token=</code> 子串，结果读到了另一台本地服务写下的 <code>access_token</code>。</p>
+<p>换成 <code>app.localhost:3000</code> 和 <code>api.localhost:4000</code> 后，host 不同，host-only Cookie 就各归各家。但域名解析不带端口，<code>*.localhost</code> 只负责把名字指回本机，不会把 <code>api.localhost</code> 映射到 4000。要真正省掉端口号，得让反向代理按 <code>Host</code> 头分发（Caddy / nginx / Traefik），或者利用 IPv4 整个 <code>127.0.0.0/8</code> 都是回环地址这一点，给不同服务绑 <code>127.0.1.1:3000</code>、<code>127.0.1.2:3000</code>。Linux 直接 bind 任意 <code>127.x.x.x</code> 通常可用，macOS 则要 <code>sudo ifconfig lo0 alias 127.0.0.2 up</code>。</p>
+
+<h2>可运行验证：解析、Cookie 作用域、Caddy 路由</h2>
+<p>下面这段 <code>localhost_probe.py</code> 不联网、不改 hosts，三段输出分别对应上面三个判断：</p>
+<pre><code>import socket
+
+HOSTS = ["localhost", "anything.localhost", "many.nested.subdomains.localhost"]
+
+print("== resolver ==")
+for host in HOSTS:
+    try:
+        addrs = sorted({a[4][0] for a in socket.getaddrinfo(host, 80)})
+        print("{:&lt;35} {}".format(host, ",".join(addrs)))
+    except OSError as exc:
+        print("{:&lt;35} ERR {}".format(host, exc))
+
+print("== host-only cookie (RFC 6265: host matches, port ignored) ==")
+
+
+def host_only_match(cookie_host, url):
+    return url.split(":")[0].lower() == cookie_host.lower()
+
+
+targets = ["localhost:3000", "localhost:4000", "app.localhost:3000", "api.localhost:8080"]
+for cookie_host in ("localhost", "app.localhost"):
+    for t in targets:
+        print("cookie from {:&lt;15} -&gt; {:&lt;24} {}".format(cookie_host, t, "SENT" if host_only_match(cookie_host, t) else "NOT SENT"))
+
+print("== Caddy Host routing ==")
+routes = [("app.localhost", 3000), ("api.localhost", 4000), ("docs.localhost", 8080)]
+for name, port in routes:
+    print("{} {{".format(name))
+    print("    reverse_proxy 127.0.0.1:{}".format(port))
+    print("}")</code></pre>
+<p>预期输出（Windows 11，Python 3）：</p>
+<pre><code>== resolver ==
+localhost                           127.0.0.1,::1
+anything.localhost                  127.0.0.1
+many.nested.subdomains.localhost    127.0.0.1
+== host-only cookie (RFC 6265: host matches, port ignored) ==
+cookie from localhost       -&gt; localhost:3000           SENT
+cookie from localhost       -&gt; localhost:4000           SENT
+cookie from localhost       -&gt; app.localhost:3000       NOT SENT
+cookie from localhost       -&gt; api.localhost:8080       NOT SENT
+cookie from app.localhost   -&gt; localhost:3000           NOT SENT
+cookie from app.localhost   -&gt; localhost:4000           NOT SENT
+cookie from app.localhost   -&gt; app.localhost:3000       SENT
+cookie from app.localhost   -&gt; api.localhost:8080       NOT SENT
+== Caddy Host routing ==
+app.localhost {
+    reverse_proxy 127.0.0.1:3000
+}
+api.localhost {
+    reverse_proxy 127.0.0.1:4000
+}
+docs.localhost {
+    reverse_proxy 127.0.0.1:8080
+}</code></pre>
+<p><code>cookie from localhost</code> 对 <code>localhost:3000</code> 和 <code>localhost:4000</code> 都是 SENT，对 <code>app.localhost:3000</code> 是 NOT SENT；把 Cookie 来源换成 <code>app.localhost</code>，则只发给 <code>app.localhost:3000</code>。端口完全没参与比较，这就是串扰的根因。末尾的 Caddyfile 片段按 <code>Host</code> 头把三个子域名转到不同本地端口，配上一张自签或本地 CA 证书就能统一走 HTTPS。</p>
+
+<h2>什么情况下不管用</h2>
+<ul>
+<li><strong>解析来源不统一。</strong>Chrome、Firefox、curl 多数在客户端内部特殊处理；Linux 上常由 <code>systemd-resolved</code> / <code>nss-myhostname</code> 提供；vanilla glibc 与 musl 本身长期没有实现 RFC 6761 §6.3。HN 评论里有人实测 <code>wibble.localhost</code> 在 8.8.8.8 与 1.1.1.1 得到 NXDOMAIN，在 Quad9（9.9.9.9）得到回环地址；wget、Lynx 与部分 JVM 配置也可能不认。别把它写进跨环境 CI 的硬依赖，除非先在该环境跑一遍解析探针。</li>
+<li><strong>双栈不对称会暴露绑定错误。</strong>本机 Windows 的子域名只返回 <code>127.0.0.1</code>，Ubuntu 的子域名同时返回 <code>127.0.0.1</code> 与 <code>::1</code>。如果本地服务只监听 <code>::1</code>，Windows 上会连不上；只监听 <code>127.0.0.1</code> 在 Ubuntu 上通常靠客户端回退仍可用，但别假设两端一致，开发环境尽量同时监听双栈或显式绑定 <code>127.0.0.1</code>。</li>
+<li><strong>外部服务不认这个后缀。</strong>HN 评论提到 Google OAuth 控制台不接受 <code>.localhost</code> 作为回调 URI 的 TLD，这类场景仍得用 <code>127.0.0.1</code> 或已备案的测试域名；另外部分路由器以防 DNS rebinding 为由拦截这类解析，<code>home.arpa</code> 也不是 <code>localhost</code> 的等价物（它是家庭局域网名字，不保证指回本机）。</li>
+</ul>
+<p>所以 <code>/etc/hosts</code> 不是从此没用，而是从「每个项目加一行」降级成「少数不兼容客户端的兜底」。把子域名当成 host 隔离工具、把反向代理当成端口路由工具、把行为探针当成环境验收，这三件事分清楚，剩下的就只是少敲几行 hosts。</p>""",
+"related": [("Web 平台规范如何变成 Agent 可用的检查项", "/blog/modern-web-guidance-agent-2026/"), ("nginx 配置与协议层的实际风险面", "/blog/nginx-http2-rce-2026/"), ("浏览器安全边界与第三方脚本", "/blog/webrtc-checkout-skimmer-2026/")]
+},
+
+{
 "slug": "spannercg-codegraph-staleness-audit-2026",
 "category": "tooling",
 "date": "2026-12-31",

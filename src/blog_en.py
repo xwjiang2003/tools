@@ -6,6 +6,219 @@
 """
 
 ARTICLES_EN = {
+"vim-modeline-keycode-rce-cve-2026-160591-2026": {
+"slug": "vim-modeline-keycode-rce-cve-2026-160591-2026",
+"category": "security",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["Vim", "CVE-2026-160591", "modeline", "command execution"],
+"title": "Opening a README Can Execute Commands: The Negative Index Bypass in Vim CVE-2026-160591",
+"description": "Vim 9.2.1608 fixes CVE-2026-160591, where a modeline sets a key code with a negative option index to bypass modelinestrict and the sandbox, turning terminal responses into keystrokes. Includes the two-line patch, a live unpatched probe, and runnable vim_gate.py.",
+"keywords": "Vim CVE-2026-160591, GHSA-f7c2-f595-5frh, Vim modeline command execution, Vim 9.2.1608 how to fix, modelinestrict bypass, Vim sandbox vulnerability, Vim open file execute arbitrary command, t_xx keycode injection, terminal response keystroke injection, CVE-2026-160591 how to check, Vim security patch tutorial, vimrc hardening step-by-step, Vim modeline exploit analysis, Vim tags sandbox escape, Vim RCE fix guide, Vim 9.1 backport check, Linux editor security audit",
+"h1": "Opening a README Can Execute Commands: The Negative Index Bypass in Vim CVE-2026-160591",
+"summary": "<p>A single <code>vim: set ...</code> modeline in Vim before 9.2.1608 can rewrite terminal key codes so that a cursor-position report sent back by the terminal itself becomes a keystroke sequence, executing commands chosen by the file author with the privileges of the person who opened it. GHSA-f7c2-f595-5frh (CVE-2026-160591, CVSS 8.5), published 2026-12-27, reached the Hacker News front page on 2027-01-02. Two harmless probes on my own server confirmed it is still unpatched there, and the distro patch number makes a naive version check lie.</p>",
+"body": """<p>Start with a measurement, not a guess. On 2027-01-02 I ran two harmless probes on the Ubuntu server behind devtools.help using <code>vim -Nu NONE -es</code>. One executed <code>sandbox set &lt;F9&gt;=Zqxj</code> and returned <code>SANDBOX: ALLOWED (unpatched)</code>. The other wrote <code>vim: set &lt;F9&gt;=Zqxj:</code> into a temporary text file and opened it, returning <code>MODELINE: ALLOWED (unpatched)</code>. The same binary reports <code>VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Dec 16 2026 01:39:14)</code> and <code>Included patches: 1-948, 950-2141</code>. The trailing patch number 2141 is larger than 1608, yet the behavioral probe says the fix is absent.</p>
+<p>This one deserves a closer look than the usual warning about untrusted files. The bypass is a type assumption in a validation function, the dedicated modeline guard does not cover it at all, and the sandbox used for tags files leaks through the same hole.</p>
+
+<h2>Two lines of patch, and one negative index</h2>
+<p>According to the Vim security advisory GHSA-f7c2-f595-5frh (CVE-2026-160591, published 2026-12-27, reported by raster0x2a and noted as submitted with AI assistance), the fault sits in <code>validate_opt_idx()</code> in <code>src/option.c</code>. Commit <code>d94aed7</code> on the same day, released as patch 9.2.1608, changes 3 files with 22 insertions and 2 deletions. Only two conditions matter:</p>
+<ul>
+<li>modeline branch: <code>if (opt_idx &lt; 0 || (flags &amp; (P_SECURE | P_NO_ML)))</code> returns <code>e_not_allowed_in_modeline</code> (E520)</li>
+<li>sandbox branch: <code>if (sandbox != 0 &amp;&amp; (opt_idx &lt; 0 || (flags &amp; P_SECURE)))</code> returns <code>e_not_allowed_in_sandbox</code> (E48)</li>
+</ul>
+<p>Why did the old checks fail? Ordinary options have a non-negative <code>opt_idx</code> and carry option flags; sensitive options are marked <code>P_SECURE</code> or <code>P_NO_ML</code>, and the <code>modelinestrict</code> whitelist is only consulted for non-negative indices. Terminal key code options (<code>t_xx</code> or <code>&lt;key&gt;</code> names) have a negative <code>opt_idx</code> and carry none of those flags, so both bitwise checks evaluate to zero: modeline validation and sandbox validation are skipped together. That also contradicts <code>:help :set-termcap</code>, which says <code>t_xx</code> options cannot be set from a modeline or in the sandbox.</p>
+<p>The regression test shipped with the patch, <code>Test_modeline_keycode</code>, states the expected behavior directly: writing a file containing <code>vim: set &lt;F9&gt;=Zqxj:</code> and opening it must raise E520, and <code>sandbox set &lt;F9&gt;=Zqxj</code> must raise E48.</p>
+
+<h2>Why terminal-generated keystrokes are worse than a keystroke trick</h2>
+<p>Classic modeline exploits usually need the victim to press a key. This one does not. At startup terminal Vim sends a cursor-position request, and the terminal answers on its own with bytes like <code>Esc [ row ; col R</code>. If a modeline can rewrite key code mappings, bytes from that answer can be interpreted as characters the user supposedly pressed. The advisory gives <code>Y@"</code> as the shape of the resulting sequence: yank a line from the opened file, then execute the register with <code>@</code>. Opening the file is the entire trigger.</p>
+<p>The startup report is not the only path. The advisory also names focus-reporting responses in a running Vim and a quieter route through the same sandbox gap: commands in a tags file can run even with <code>nomodeline</code> set. Its stated conditions are terminal Vim on a Unix-like system with a terminal that answers the cursor-position request, <code>modeline</code> enabled (the default for non-root users), and the victim opening the file; the GUI version is not affected. CVSS v4 scores 8.5 (<code>AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N</code>), with user interaction marked Passive to capture the open-only trigger. The advisory reached the Hacker News front page on 2027-01-02 with 116 points and 29 comments; the practical takeaway from the discussion is that README files, Makefiles, logs and dropped config files are all plausible carriers, not just GitHub repositories.</p>
+
+<h2>Where it does not apply, and which mitigations do not work</h2>
+<p>Set the boundaries first so the response is proportionate: GUI builds are out of scope, a terminal that never answers cursor-position requests removes this trigger, and root has <code>modeline</code> off by default.</p>
+<p>Three popular mitigations are the real trap. <code>modelinestrict</code> tightens a whitelist for non-negative option indices, so it does nothing about a negative key code index; having it enabled is not a defense here. <code>set nomodeline</code> closes the modeline path but, per the advisory, not the tags-file path through the sandbox. Worst of all is version comparison: Ubuntu/Debian writes <code>Included patches: 1-948, 950-2141</code> as ranges on the 9.1 branch, so comparing the final number 2141 against 1608 produces a false all-clear.</p>
+<p>That is why I used a behavioral probe rather than a version assertion on this server: a small Vim script wraps <code>sandbox set &lt;F9&gt;=Zqxj</code> in <code>try / catch</code> and writes <code>v:exception</code> to a temp file. A patched binary raises E48; <code>ALLOWED</code> means unpatched. The same host supplied a fourth piece of evidence: <code>set nomodelinestrict</code> fails with <code>Vim(set):E518: Unknown option: nomodelinestrict</code>, so 9.1.2141 does not even have the option, and putting it into a hardening script would only generate errors.</p>
+
+<h2>Runnable check: decision table, version parser, modeline scan</h2>
+<p><code>vim_gate.py</code> below uses only the standard library. It reproduces the two <code>validate_opt_idx()</code> branches before and after the patch, shows why distro patch ranges require taking the number after the last hyphen, and flags modeline lines that set key codes. It never opens an untrusted file and never triggers a terminal response:</p>
+<pre><code>PATCHED = (9, 2, 1608)
+
+CASES = [
+    ("set ts=4", 8, "P_NONE", True, False),
+    ("set exrc", 9, "P_SECURE", True, False),
+    ("set &lt;F9&gt;=Zqxj", -1, "KEYCODE", True, False),
+    ("set t_F9=Zqxj", -1, "KEYCODE", True, False),
+    ("set &lt;F9&gt;=Zqxj (sandbox)", -1, "KEYCODE", False, True),
+    ("set ts=4 (sandbox)", 8, "P_NONE", False, True),
+]
+
+
+def validate(opt_idx, flags, in_modeline, in_sandbox, patched):
+    if in_modeline:
+        if (opt_idx &lt; 0 if patched else False) or flags in ("P_SECURE", "P_NO_ML"):
+            return "REJECT", "E520"
+    if in_sandbox:
+        if (opt_idx &lt; 0 if patched else False) or flags == "P_SECURE":
+            return "REJECT", "E48"
+    return "ALLOW", "-"
+
+
+def parse_vim_version(text):
+    head = text.split("Vi IMproved ")
+    if len(head) &lt; 2:
+        return None
+    nums = head[1].split(" ")[0].split(".")
+    tail = text.split("Included patches: ")
+    if len(tail) &lt; 2:
+        return (int(nums[0]), int(nums[1]), 0)
+    last = tail[1].split(",")[-1].strip().split(" ")[0].split("-")[-1]
+    return (int(nums[0]), int(nums[1]), int(last))
+
+
+def version_gate(ver):
+    if ver is None:
+        return "UNKNOWN"
+    return "PATCHED" if ver &gt;= PATCHED else "CHECK_BACKPORT"
+
+
+print("case                        pre-9.2.1608   v9.2.1608")
+for name, idx, flags, ml, sb in CASES:
+    a = validate(idx, flags, ml, sb, False)[0]
+    b = validate(idx, flags, ml, sb, True)[0]
+    print("{:&lt;27} {:&lt;14} {}".format(name, a, b))
+
+sample = "VIM - Vi IMproved 9.1 (2024 Jan 02)" + chr(10) + "Included patches: 1-948, 950-2141"
+ver = parse_vim_version(sample)
+print("parsed version:", ver, "gate:", version_gate(ver))
+
+fixture = [
+    "README.md: vim: set ts=4 sw=4:",
+    "notes.txt: vim: set &lt;F9&gt;=Zqxj:",
+    "Makefile: vim: set t_F9=Zqxj:",
+    "plain.txt: hello world",
+]
+hits = [line for line in fixture if ": vim:" in line and "=" in line and ("&lt;" in line or "t_" in line)]
+print("modeline keycode hits:", len(hits))
+for h in hits:
+    print("  FLAG", h)</code></pre>
+<p>Expected output:</p>
+<pre><code>case                        pre-9.2.1608   v9.2.1608
+set ts=4                    ALLOW          ALLOW
+set exrc                    REJECT         REJECT
+set &lt;F9&gt;=Zqxj               ALLOW          REJECT
+set t_F9=Zqxj               ALLOW          REJECT
+set &lt;F9&gt;=Zqxj (sandbox)     ALLOW          REJECT
+set ts=4 (sandbox)          ALLOW          ALLOW
+parsed version: (9, 1, 2141) gate: CHECK_BACKPORT
+modeline keycode hits: 2
+  FLAG notes.txt: vim: set &lt;F9&gt;=Zqxj:
+  FLAG Makefile: vim: set t_F9=Zqxj:</code></pre>
+<p>The two key-code rows (<code>set &lt;F9&gt;=Zqxj</code> and <code>set t_F9=Zqxj</code>) flip from ALLOW to REJECT, while ordinary <code>ts=4</code> and <code>exrc</code> behave identically before and after, matching the exact scope of the two-line patch. <code>parsed version: (9, 1, 2141) gate: CHECK_BACKPORT</code> is the reminder that a version tuple alone cannot settle backported distro builds.</p>
+
+<h2>What to do</h2>
+<ul>
+<li>Upgrade terminal Vim to <code>v9.2.1608</code> or newer; on distributions without that branch, check the distro security advisory for a backport and verify with the behavioral probe above.</li>
+<li>On machines that open files from outside, add <code>set nomodeline</code> and <code>set modelines=0</code> to <code>vimrc</code>, treating modelines as equivalent to auto-running a macro rather than as an editor convenience.</li>
+<li>Do not count <code>modelinestrict</code> as a fix for this CVE, and isolate untrusted repository tags files in a container or an unprivileged user.</li>
+<li>In CI, avoid <code>vim -es</code> on external text without <code>-Nu NONE</code> and <code>nomodeline</code>.</li>
+</ul>
+<p>The lesson is in the shape of the bug, not the payload: one negative option index was treated as having no flags, and two separate gates opened at once.</p>""",
+"related": [("Anacron backdoor hidden in an error string", "/en/blog/anacron-backdoor-cve-2026-159651-2026/"), ("Opening a folder and getting RCE in AI IDEs", "/en/blog/cve-2026-70094-ai-ide-zero-click-rce-2026/"), ("OpenSSH 10.7 compatibility and version audits", "/en/blog/openssh-107-controlpath-incompatible-2026/")]
+},
+"localhost-subdomains-rfc6761-secure-context-2027": {
+"slug": "localhost-subdomains-rfc6761-secure-context-2027",
+"category": "tooling",
+"date": "2027-01-02",
+"updated": "2027-01-02",
+"tags": ["localhost", "RFC 6761", "secure context", "local development"],
+"title": "Local Ports Keep Colliding on Cookies: Who Resolves *.localhost, and Where It Breaks",
+"description": "A 2027-01-01 Hacker News thread on automatic *.localhost subdomains traces back to RFC 6761 section 6.3 and W3C secure contexts. Includes first-hand Windows vs Ubuntu resolver measurements, a runnable cookie-scope and Caddy routing check, and the OAuth, public DNS, and non-browser failure boundaries.",
+"keywords": "localhost subdomains, *.localhost automatic resolution, anything.localhost, RFC 6761 section 6.3, localhost secure context, secure context localhost, local multi-service cookie collision, cookies ignore port, how to configure local domains, how to fix cookie collision localhost, localhost subdomains tutorial, how to use localhost subdomains, how to fix cookie collision, Caddy localhost reverse proxy step-by-step, systemd-resolved localhost resolution, 127.0.0.0/8 multiple loopback IPs, local dev environment how to, OAuth localhost callback alternative, DNS rebinding localhost blocking",
+"h1": "Local Ports Keep Colliding on Cookies: Who Resolves *.localhost, and Where It Breaks",
+"summary": "<p>On 2027-01-01 Michal Charemza posted a short note: years of editing <code>/etc/hosts</code> were unnecessary because <code>anything.localhost</code> already resolves to loopback. It reached 888 points on Hacker News on 2027-01-02. The rule has been in RFC 6761 section 6.3 since 2013, and the interesting parts are that it solves host isolation rather than port mapping, and that two machines can disagree on which address families come back.</p>",
+"body": """<p>Two measurements first. The same Python <code>socket.getaddrinfo(host, 80)</code> call on three names gave:</p>
+<ul>
+<li>Windows 11: <code>localhost</code> to <code>127.0.0.1,::1</code>; <code>anything.localhost</code> to <code>127.0.0.1</code>; <code>many.nested.subdomains.localhost</code> to <code>127.0.0.1</code>.</li>
+<li>Ubuntu (16.176.50.187): <code>localhost</code> to <code>127.0.0.1</code>; <code>anything.localhost</code> to <code>127.0.0.1,::1</code>; <code>many.nested.subdomains.localhost</code> to <code>127.0.0.1,::1</code>.</li>
+</ul>
+<p>The Ubuntu box is the more revealing one: <code>/etc/hosts</code> contains only <code>127.0.0.1 localhost</code>, no <code>anything.localhost</code>, yet <code>getent hosts anything.localhost</code> returns <code>::1 anything.localhost</code>. These subdomains are neither a hosts-file entry nor a private browser trick; the system resolver produces them. Even so, the two hosts disagree on the address families for <code>localhost</code> itself.</p>
+
+<h2>What the specs actually say: RFC 6761 and W3C secure contexts</h2>
+<p>RFC 6761 (2013), section 6.3, covers <code>localhost.</code> and any name falling within <code>.localhost.</code>. Name resolution APIs and libraries SHOULD treat them as special, return the loopback address for address queries and negative responses for other query types, and SHOULD NOT send those queries to a configured caching DNS server. Caching and authoritative servers SHOULD answer directly with loopback instead of looking up NS records, and registries MUST NOT allocate such names. Any nesting depth is part of the original wording, so <code>many.nested.subdomains.localhost</code> is not a browser side door.</p>
+<p>The second layer is the browser secure-context check. W3C Secure Contexts section 3.1 step 4 tests whether the host matches <code>127.0.0.0/8</code> or <code>::1/128</code>. Step 5 then checks whether the user agent conforms to the <code>let-localhost-be-localhost</code> name resolution rules: if it does and the host is <code>localhost</code> / <code>localhost.</code> or ends with <code>.localhost</code> / <code>.localhost.</code>, the origin is Potentially Trustworthy. That is why <code>http://app.localhost:3000</code> can use APIs such as <code>crypto.subtle</code> and the clipboard without setting up TLS first, and why the algorithm notes that port has no effect on the verdict.</p>
+<p>Section 5.2 of the same specification undercuts the easy version of that story: resolvers often ignore the RFC 6761 SHOULD and still send localhost names to the network, so a user agent may treat them as trustworthy only if it enforces the localhost-never-resolves-elsewhere rule itself. Reading the RFC is not the same as auditing every tool in the chain.</p>
+
+<h2>It solves cookies, not ports</h2>
+<p>The most useful point in the Hacker News thread is that running <code>http://localhost:3000</code> and <code>http://localhost:4000</code> makes cookies collide. RFC 6265 scopes cookies by host, path and secure flag, never by port. Both URLs have host <code>localhost</code>, so a cookie named <code>token</code> overwrites itself or gets sent to the other service. One commenter described a real incident where a switch management page read the first <code>token=</code> substring in the <code>Cookie</code> header and picked up an <code>access_token</code> written by a different local app.</p>
+<p>With <code>app.localhost:3000</code> and <code>api.localhost:4000</code>, the hosts differ, so host-only cookies stay separate. DNS still does not carry a port: <code>*.localhost</code> points a name at the local machine, it does not map <code>api.localhost</code> to port 4000. To actually drop port numbers from local URLs, put a reverse proxy in front and route by the <code>Host</code> header (Caddy, nginx, Traefik), or use the fact that the entire IPv4 <code>127.0.0.0/8</code> is loopback and bind <code>127.0.1.1:3000</code>, <code>127.0.1.2:3000</code> and so on. Linux generally accepts any <code>127.x.x.x</code> bind directly; macOS needs <code>sudo ifconfig lo0 alias 127.0.0.2 up</code>.</p>
+
+<h2>Runnable check: resolver, cookie scope, Caddy routes</h2>
+<p><code>localhost_probe.py</code> makes no network requests and edits no hosts file. Its three sections correspond to those three claims:</p>
+<pre><code>import socket
+
+HOSTS = ["localhost", "anything.localhost", "many.nested.subdomains.localhost"]
+
+print("== resolver ==")
+for host in HOSTS:
+    try:
+        addrs = sorted({a[4][0] for a in socket.getaddrinfo(host, 80)})
+        print("{:&lt;35} {}".format(host, ",".join(addrs)))
+    except OSError as exc:
+        print("{:&lt;35} ERR {}".format(host, exc))
+
+print("== host-only cookie (RFC 6265: host matches, port ignored) ==")
+
+
+def host_only_match(cookie_host, url):
+    return url.split(":")[0].lower() == cookie_host.lower()
+
+
+targets = ["localhost:3000", "localhost:4000", "app.localhost:3000", "api.localhost:8080"]
+for cookie_host in ("localhost", "app.localhost"):
+    for t in targets:
+        print("cookie from {:&lt;15} -&gt; {:&lt;24} {}".format(cookie_host, t, "SENT" if host_only_match(cookie_host, t) else "NOT SENT"))
+
+print("== Caddy Host routing ==")
+routes = [("app.localhost", 3000), ("api.localhost", 4000), ("docs.localhost", 8080)]
+for name, port in routes:
+    print("{} {{".format(name))
+    print("    reverse_proxy 127.0.0.1:{}".format(port))
+    print("}")</code></pre>
+<p>Expected output (Windows 11, Python 3):</p>
+<pre><code>== resolver ==
+localhost                           127.0.0.1,::1
+anything.localhost                  127.0.0.1
+many.nested.subdomains.localhost    127.0.0.1
+== host-only cookie (RFC 6265: host matches, port ignored) ==
+cookie from localhost       -&gt; localhost:3000           SENT
+cookie from localhost       -&gt; localhost:4000           SENT
+cookie from localhost       -&gt; app.localhost:3000       NOT SENT
+cookie from localhost       -&gt; api.localhost:8080       NOT SENT
+cookie from app.localhost   -&gt; localhost:3000           NOT SENT
+cookie from app.localhost   -&gt; localhost:4000           NOT SENT
+cookie from app.localhost   -&gt; app.localhost:3000       SENT
+cookie from app.localhost   -&gt; api.localhost:8080       NOT SENT
+== Caddy Host routing ==
+app.localhost {
+    reverse_proxy 127.0.0.1:3000
+}
+api.localhost {
+    reverse_proxy 127.0.0.1:4000
+}
+docs.localhost {
+    reverse_proxy 127.0.0.1:8080
+}</code></pre>
+<p>The <code>cookie from localhost</code> rows are SENT for both <code>localhost:3000</code> and <code>localhost:4000</code> but NOT SENT for <code>app.localhost:3000</code>; switch the cookie origin to <code>app.localhost</code> and only <code>app.localhost:3000</code> receives it. Port never enters the comparison, which is the whole collision mechanism. The trailing Caddyfile snippet routes three subdomains to separate local ports by <code>Host</code> header; add a locally trusted certificate and the same URLs work over HTTPS.</p>
+
+<h2>Where it does not work</h2>
+<ul>
+<li><strong>Resolution has no single implementation.</strong> Chrome, Firefox and curl often handle <code>*.localhost</code> inside the client; Linux commonly relies on <code>systemd-resolved</code> or <code>nss-myhostname</code>; vanilla glibc and musl have long ignored RFC 6761 section 6.3. In the Hacker News comments, <code>wibble.localhost</code> returned NXDOMAIN from 8.8.8.8 and 1.1.1.1 but loopback from Quad9 (9.9.9.9); wget, Lynx and some JVM setups can fail too. Do not make it a hard CI dependency without running the resolver probe in that exact environment.</li>
+<li><strong>Dual-stack asymmetry exposes bad binds.</strong> Subdomains on this Windows machine return IPv4 only, while Ubuntu returns both <code>127.0.0.1</code> and <code>::1</code>. A service bound only to <code>::1</code> fails on Windows; an IPv4-only bind usually survives on Ubuntu via client fallback, but do not assume symmetry. Listen on both families or bind <code>127.0.0.1</code> explicitly.</li>
+<li><strong>External services reject the suffix.</strong> Commenters report that the Google OAuth console refuses <code>.localhost</code> as a redirect URI TLD, so those flows still need <code>127.0.0.1</code> or a test domain. Some routers also block the resolution as a DNS rebinding defense, and <code>home.arpa</code> is for residential local naming, not a loopback equivalent.</li>
+</ul>
+<p>So <code>/etc/hosts</code> is not obsolete, just demoted from one line per project to a fallback for the few incompatible clients. Keep host isolation, port routing and environment verification as three separate concerns, and the hosts file mostly disappears on its own.</p>""",
+"related": [("Turning Web platform specs into agent checks", "/en/blog/modern-web-guidance-agent-2026/"), ("nginx configuration and protocol attack surface", "/en/blog/nginx-http2-rce-2026/"), ("Browser boundaries and third-party scripts", "/en/blog/webrtc-checkout-skimmer-2026/")]
+},
+
 "spannercg-codegraph-staleness-audit-2026": {
 "slug": "spannercg-codegraph-staleness-audit-2026",
 "category": "tooling",
